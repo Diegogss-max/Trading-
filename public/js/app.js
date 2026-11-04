@@ -1163,7 +1163,7 @@
       buyPressure:     volume ? volume.pressure.buyPercent : 50,
       signalCount:     activeSignals.length,
       signalType:      activeSignals.length > 0 ? activeSignals[0].type : '',
-      signalConfidence: activeSignals.length > 0 ? activeSignals[0].confidence : '',
+      signalConfidence: activeSignals.length > 0 ? (activeSignals[0].confidence || '').toUpperCase() : '',
       htfAligned:      activeSignals.length > 0 && (
                          (activeSignals[0].type === 'long'  && htf4h === 'bullish' && htf1d === 'bullish') ||
                          (activeSignals[0].type === 'short' && htf4h === 'bearish' && htf1d === 'bearish')

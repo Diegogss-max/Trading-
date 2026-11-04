@@ -1,6 +1,6 @@
 /**
  * Forbes Secrets — Telegram Notification Module
- * Sends alerts for LONG signals and macro risk events.
+ * Sends alerts for trading signals (High, Medium & Low confluence) and macro risk events.
  * Config stored in localStorage.
  */
 (function () {
@@ -76,22 +76,31 @@
   // ─────────────────────────────────────────
   function formatSignalMsg(signal, btcPrice) {
     const fp = (n) => n ? Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
-    const conf = signal.confidence === 'HIGH' ? '🟢 HIGH' : signal.confidence === 'MEDIUM' ? '🟡 MEDIUM' : '🔵 LOW';
+    const confUpper = String(signal.confidence || '').toUpperCase();
+    const conf = confUpper === 'HIGH'
+      ? '🟢 ALTA (HIGH)'
+      : confUpper === 'MEDIUM'
+      ? '🟡 MEDIA (MEDIUM)'
+      : '🔵 BAJA (LOW)';
+
+    const isLong = signal.type === 'long';
+    const headerTitle = isLong ? '🚀 <b>SEÑAL LONG — BTC/USDT</b>' : '🔻 <b>SEÑAL SHORT — BTC/USDT</b>';
+    const dirLabel = isLong ? 'LONG (Alcista)' : 'SHORT (Bajista)';
     const kzLabel = signal.confluences && signal.confluences.find(c => c.includes('KZ')) ? `\n⏰ <b>Killzone:</b> ${signal.confluences.find(c => c.includes('KZ'))}` : '';
     const confluences = signal.confluences && signal.confluences.length
       ? `\n📋 <b>Confluencias:</b> ${signal.confluences.join(' · ')}`
       : '';
 
     return (
-      `🚀 <b>SEÑAL LONG — BTC/USDT</b>\n` +
+      `${headerTitle}\n` +
       `━━━━━━━━━━━━━━━━━━\n` +
-      `📈 <b>Tipo:</b> LONG (Alcista)\n` +
+      `📈 <b>Tipo:</b> ${dirLabel}\n` +
       `💰 <b>Precio actual:</b> $${fp(btcPrice)}\n` +
       `🎯 <b>Entrada:</b> $${fp(signal.entry)}\n` +
       `🛑 <b>Stop Loss:</b> $${fp(signal.sl)}\n` +
       `✅ <b>Take Profit:</b> $${fp(signal.tp)}\n` +
       `⚖️ <b>R:R:</b> 1:${signal.rr}\n` +
-      `🔥 <b>Confianza:</b> ${conf}` +
+      `🔥 <b>Confluencia:</b> ${conf}` +
       kzLabel +
       confluences +
       `\n\n📝 ${signal.reason || ''}\n` +
@@ -122,16 +131,24 @@
       const list = Array.isArray(signals) ? signals : [];
 
       for (const signal of list) {
-        if (signal.type !== 'long') continue;
+        if (!signal || !signal.entry) continue;
+
+        // Normalize confidence string to uppercase (handles 'high', 'HIGH', etc.)
+        const confUpper = String(signal.confidence || '').toUpperCase();
 
         // Build a unique ID for this signal to avoid duplicates
-        const sigId = `${signal.type}_${Math.round(signal.entry)}_${signal.confidence}_${Math.round((signal.time || Date.now() / 1000) / 300)}`;
+        const sigId = `${signal.type}_${Math.round(signal.entry)}_${confUpper}_${Math.round((signal.time || Date.now() / 1000) / 300)}`;
         if (alreadySent(sigId)) continue;
 
+        const isHigh = confUpper === 'HIGH';
+        const isMed  = confUpper === 'MEDIUM';
+        const isLow  = confUpper === 'LOW' || (!isHigh && !isMed);
+
+        // Check user preferences (defaults to true if unset)
         const shouldSend =
-          (signal.confidence === 'HIGH' && cfg.notifyHigh !== false) ||
-          (signal.confidence === 'MEDIUM' && cfg.notifyMedium !== false) ||
-          (signal.confidence === 'LOW');
+          (isHigh && cfg.notifyHigh !== false) ||
+          (isMed  && cfg.notifyMedium !== false) ||
+          (isLow  && cfg.notifyLow !== false);
 
         if (!shouldSend) continue;
 
@@ -160,7 +177,7 @@
       const msg =
         `✅ <b>Forbes Secrets — Notificaciones activadas</b>\n` +
         `━━━━━━━━━━━━━━━━━━\n` +
-        `Todo listo. Recibirás alertas aquí cuando se detecten señales LONG con alta confluencia.\n` +
+        `Todo listo. Recibirás alertas aquí para todas las señales detectadas (alta, media y baja confluencia).\n` +
         `⏱ ${new Date().toLocaleString('es-CL', { timeZone: 'America/Santiago' })}`;
       return sendMessage(token, chatId, msg);
     },
@@ -169,7 +186,7 @@
     async fetchChatId(token) {
       const cleanToken = token.trim();
       const data = await getUpdates(cleanToken);
-      if (!data.ok) return { error: data.description || 'Token inv\u00e1lido' };
+      if (!data.ok) return { error: data.description || 'Token inválido' };
       if (!data.result || data.result.length === 0) {
         // Try to get bot username to build a helpful link
         const username = await getBotUsername(cleanToken);
@@ -187,18 +204,19 @@
   // UI Logic — wires the modal
   // ─────────────────────────────────────────
   document.addEventListener('DOMContentLoaded', () => {
-    const overlay  = document.getElementById('tgOverlay');
-    const openBtn  = document.getElementById('tgBtn');
-    const closeBtn = document.getElementById('tgClose');
-    const tokenIn  = document.getElementById('tgTokenInput');
-    const chatIn   = document.getElementById('tgChatIdInput');
+    const overlay    = document.getElementById('tgOverlay');
+    const openBtn    = document.getElementById('tgBtn');
+    const closeBtn   = document.getElementById('tgClose');
+    const tokenIn    = document.getElementById('tgTokenInput');
+    const chatIn     = document.getElementById('tgChatIdInput');
     const getChatBtn = document.getElementById('tgGetChatId');
     const chatStatus = document.getElementById('tgChatIdStatus');
     const notifyHigh   = document.getElementById('tgNotifyHigh');
     const notifyMedium = document.getElementById('tgNotifyMedium');
+    const notifyLow    = document.getElementById('tgNotifyLow');
     const notifyMacro  = document.getElementById('tgNotifyMacro');
-    const saveBtn  = document.getElementById('tgSaveBtn');
-    const testBtn  = document.getElementById('tgTestBtn');
+    const saveBtn    = document.getElementById('tgSaveBtn');
+    const testBtn    = document.getElementById('tgTestBtn');
     const saveStatus = document.getElementById('tgSaveStatus');
 
     if (!overlay) return;
@@ -206,10 +224,11 @@
     // Load saved config into inputs
     function loadUI() {
       const cfg = loadConfig();
-      if (tokenIn)  tokenIn.value = cfg.token || '';
-      if (chatIn)   chatIn.value  = cfg.chatId || '';
+      if (tokenIn)      tokenIn.value        = cfg.token || '';
+      if (chatIn)       chatIn.value         = cfg.chatId || '';
       if (notifyHigh)   notifyHigh.checked   = cfg.notifyHigh   !== false;
       if (notifyMedium) notifyMedium.checked = cfg.notifyMedium !== false;
+      if (notifyLow)    notifyLow.checked    = cfg.notifyLow    !== false;
       if (notifyMacro)  notifyMacro.checked  = cfg.notifyMacro  !== false;
 
       // Style button to indicate active state
@@ -274,9 +293,10 @@
         token, chatId, enabled: true,
         notifyHigh:   notifyHigh   ? notifyHigh.checked   : true,
         notifyMedium: notifyMedium ? notifyMedium.checked : true,
+        notifyLow:    notifyLow    ? notifyLow.checked    : true,
         notifyMacro:  notifyMacro  ? notifyMacro.checked  : true
       });
-      saveStatus.textContent = '✅ Configuración guardada. Recibirás notificaciones en Telegram.';
+      saveStatus.textContent = '✅ Configuración guardada. Recibirás todas las señales seleccionadas en Telegram.';
       saveStatus.style.color = '#00e676';
       loadUI();
     });

@@ -311,7 +311,7 @@ const SMC = (function () {
         const confirmation = checkBullishConfirmation(currentCandle, prevCandle);
         const confluence = scoreConfluence('long', ob, null, pd, htfTrend, session, liquidity, candles, confirmation);
 
-        if (confluence.score >= 3) {
+        if (confluence.score >= 2) {
           const sl = ob.bottom - (ob.top - ob.bottom) * 0.3;
           const tp = findTarget(currentPrice, 'long', fvgs, liquidity, pd);
           const rr = calcRR(currentPrice, sl, tp);
@@ -326,7 +326,7 @@ const SMC = (function () {
         const confirmation = checkBullishConfirmation(currentCandle, prevCandle);
         const confluence = scoreConfluence('long', null, fvg, pd, htfTrend, session, liquidity, candles, confirmation);
 
-        if (confluence.score >= 3) {
+        if (confluence.score >= 2) {
           const sl = fvg.bottom - (fvg.top - fvg.bottom) * 0.5;
           const tp = findTarget(currentPrice, 'long', fvgs, liquidity, pd);
           const rr = calcRR(currentPrice, sl, tp);
@@ -346,7 +346,7 @@ const SMC = (function () {
         confluence.score += 1; // BOS/CHoCH itself is a confluence
         confluence.details.push('BOS/CHoCH alcista');
 
-        if (confluence.score >= 3) {
+        if (confluence.score >= 2) {
           const sl = findSwingLow(candles, 10) - currentPrice * 0.001;
           const tp = findTarget(currentPrice, 'long', fvgs, liquidity, pd);
           const rr = calcRR(currentPrice, sl, tp);
@@ -934,21 +934,17 @@ const SMC = (function () {
         }
       }
 
-      // Only pass signals with enough ICT confluence
-      const totalScore = (parseInt(signal.rr) >= 2 ? 1 : 0) + ictScore;
-
-      if (totalScore >= 2) {
-        ictSignals.push({
-          ...signal,
-          ictScore,
-          confluences: ictDetails,
-          confidence: ictScore >= 4 ? 'high' : ictScore >= 2 ? 'medium' : 'low',
-          midnightOpen,
-          dailyBias,
-          hasIFVG: !!relevantIFVG,
-          reason: buildICTReason(signal, ictDetails, ictKZ, dailyBias, midnightOpen, relevantIFVG)
-        });
-      }
+      // Pass all signals (high, medium and low confluence)
+      ictSignals.push({
+        ...signal,
+        ictScore,
+        confluences: ictDetails,
+        confidence: ictScore >= 4 ? 'high' : ictScore >= 2 ? 'medium' : 'low',
+        midnightOpen,
+        dailyBias,
+        hasIFVG: !!relevantIFVG,
+        reason: buildICTReason(signal, ictDetails, ictKZ, dailyBias, midnightOpen, relevantIFVG)
+      });
     }
 
     // Also generate IFVG-specific signals (retest entries)
