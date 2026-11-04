@@ -33,10 +33,28 @@ const MyTrades = (function () {
       timeframe: signal.timeframe,
       signalEntry: signal.entry,
       enteredAt: Date.now(),
-      status: 'open'
+      status: 'open',
+      isBreakeven: false
     };
 
     openTrades.push(trade);
+    save();
+    return trade;
+  }
+
+  function setBreakeven(tradeId) {
+    const trade = openTrades.find(t => t.id === tradeId);
+    if (!trade) return null;
+    trade.sl = trade.entryPrice;
+    trade.isBreakeven = true;
+    save();
+    return trade;
+  }
+
+  function updateTradeSL(tradeId, newSL) {
+    const trade = openTrades.find(t => t.id === tradeId);
+    if (!trade) return null;
+    trade.sl = newSL;
     save();
     return trade;
   }
@@ -79,7 +97,10 @@ const MyTrades = (function () {
 
   return {
     addTrade,
+    setBreakeven,
+    updateTradeSL,
     closeTrade,
+    getTrade: (id) => openTrades.find(t => t.id === id),
     getOpen: () => openTrades,
     getClosed: (n) => closedTrades.slice(0, n || 30),
     getStats

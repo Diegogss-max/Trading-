@@ -1624,3 +1624,219 @@ body {
 .toggle-control input[type="checkbox"]:checked + span {
   color: var(--text-primary);
 }
+
+
+/* ===== LIVE WS STATUS BADGE ===== */
+.connection-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-color);
+  padding: 4px 10px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  transition: all 0.3s ease;
+}
+
+.status-dot.live {
+  background: var(--accent-green);
+  box-shadow: 0 0 8px var(--accent-green);
+  animation: pulse-green 2s infinite;
+}
+
+.status-dot.polling {
+  background: var(--accent-orange);
+  box-shadow: 0 0 8px var(--accent-orange);
+}
+
+.status-dot.disconnected {
+  background: var(--accent-red);
+  box-shadow: 0 0 8px var(--accent-red);
+}
+
+@keyframes pulse-green {
+  0% { transform: scale(0.95); opacity: 0.8; }
+  50% { transform: scale(1.2); opacity: 1; box-shadow: 0 0 12px var(--accent-green); }
+  100% { transform: scale(0.95); opacity: 0.8; }
+}
+
+/* Sound Button active/muted styles */
+.btn-guide.muted {
+  color: #8b949e !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  background: rgba(0, 0, 0, 0.2) !important;
+}
+
+/* ===== CONFLUENCE FILTER GROUP ===== */
+.signals-header-wrapper {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.signals-header-wrapper h3 {
+  margin: 0;
+}
+
+.confluence-filter-group {
+  display: flex;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.btn-filter-conf {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-filter-conf:hover {
+  color: var(--text-primary);
+}
+
+.btn-filter-conf.active {
+  background: var(--accent-blue);
+  color: #fff;
+  box-shadow: 0 1px 4px rgba(31, 111, 235, 0.4);
+}
+
+/* ===== MODAL TRADE SUMMARIES ===== */
+.modal-trade-summary {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+
+.modal-summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.7);
+  padding: 3px 0;
+}
+
+.mono-value {
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 600;
+  color: #e6edf3;
+}
+
+.badge-type-long {
+  font-weight: 800;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 12px;
+  background: var(--glow-green);
+  color: var(--accent-green);
+}
+
+/* ===== ADVANCED TRADE ACTIONS ===== */
+.btn-action-market {
+  background: rgba(33, 150, 243, 0.12);
+  color: #42a5f5;
+  border: 1px solid rgba(66, 165, 245, 0.3);
+  padding: 6px 12px;
+  border-radius: 20px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-action-market:hover {
+  background: rgba(33, 150, 243, 0.25);
+  box-shadow: 0 2px 6px rgba(33, 150, 243, 0.25);
+}
+
+.btn-action-be {
+  background: rgba(255, 214, 0, 0.1);
+  color: #ffd600;
+  border: 1px solid rgba(255, 214, 0, 0.3);
+  padding: 6px 12px;
+  border-radius: 20px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-action-be:hover {
+  background: rgba(255, 214, 0, 0.2);
+}
+
+.badge-be-active {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  padding: 4px 8px;
+  border-radius: 12px;
+  background: rgba(255, 214, 0, 0.15);
+  color: #ffd600;
+  font-weight: 700;
+  border: 1px solid rgba(255, 214, 0, 0.3);
+}
+
+/* Visual Progress Bar for Signal Feasibility */
+.trade-progress-container {
+  margin-top: 8px;
+  background: rgba(0, 0, 0, 0.3);
+  border-radius: 6px;
+  padding: 6px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.trade-progress-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--text-muted);
+  font-family: 'JetBrains Mono', monospace;
+  margin-bottom: 4px;
+}
+
+.trade-progress-track {
+  height: 6px;
+  background: #21262d;
+  border-radius: 3px;
+  position: relative;
+  overflow: hidden;
+}
+
+.trade-progress-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.3s ease;
+}
+
+.trade-progress-fill.positive {
+  background: linear-gradient(90deg, #2196f3, #00e676);
+}
+
+.trade-progress-fill.negative {
+  background: linear-gradient(90deg, #2196f3, #ef5350);
+}

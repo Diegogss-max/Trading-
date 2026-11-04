@@ -8,10 +8,13 @@
   let candleData = {};
   let htfAnalysis = {};
   let binanceWs = null;
-  let drawnObjects = { obs: [], fvgs: [], liquidity: [], pd: [], bos: [], choch: [], kz: [] };
+  let drawnObjects = { obs: [], fvgs: [], liquidity: [], pd: [], bos: [], choch: [], kz: [], myTrades: [] };
   let markers = [];
   let lastSignalTime = 0;
   let activeToggles = { bos: true, choch: true, ob: true, fvg: true, liq: true, kz: true };
+  let activeSignalFilter = 'all';
+  let pendingEntrySignal = null;
+  let pendingCloseTradeId = null;
   let tvWidget = null;
   // SMC Diagnostic Ticker — shared state (must be declared before use in loadMacroNews / updatePanel)
   let _tickerState = {
@@ -330,6 +333,20 @@
     runAnalysis(tf);
   }
 
+  function updateWsStatus(status) {
+    const dot = document.getElementById('wsStatusDot');
+    const text = document.getElementById('wsStatusText');
+    if (!dot || !text) return;
+    dot.className = `status-dot ${status}`;
+    if (status === 'live') {
+      text.textContent = 'En Vivo (WS)';
+    } else if (status === 'polling') {
+      text.textContent = 'Polling (3s)';
+    } else {
+      text.textContent = 'Reconectando...';
+    }
+  }
+
   function connectBinanceWS() {
     if (binanceWs) binanceWs.close();
     const streams = TIMEFRAMES.map(tf => `btcusdt@kline_${tf}`).join('/');
@@ -339,6 +356,7 @@
 
     binanceWs.onopen = () => {
       connected = true;
+      updateWsStatus('live');
       console.log('Binance WS connected');
     };
 
@@ -381,11 +399,13 @@
 
     binanceWs.onerror = (err) => {
       console.log('Binance WS error, falling back to polling');
+      updateWsStatus('polling');
       if (!connected) startPolling();
     };
 
     binanceWs.onclose = () => {
       console.log('Binance WS closed');
+      updateWsStatus('disconnected');
       setTimeout(connectBinanceWS, 5000);
     };
 
@@ -396,6 +416,7 @@
   let pollingInterval = null;
   function startPolling() {
     if (pollingInterval) return;
+    updateWsStatus('polling');
     console.log('Starting polling fallback');
     pollingInterval = setInterval(async () => {
       try {
@@ -703,7 +724,7 @@
         }
       }
     }
-    drawnObjects = { obs: [], fvgs: [], liquidity: [], pd: [], bos: [], choch: [], kz: [] };
+    drawnObjects = { obs: [], fvgs: [], liquidity: [], pd: [], bos: [], choch: [], kz: [], myTrades: [] };
   }
 
   function updatePanel(structure, obs, fvgs, liquidity, pd, signals, volume, session, htfTrend, ictData) {
@@ -768,23 +789,56 @@
     document.getElementById('simLosses').textContent = myStats.losses;
     document.getElementById('simActive').textContent = MyTrades.getOpen().length;
 
-    // Active signals with feasibility (newest first, 15m prioritized)
-    const active = [...SignalTracker.getActive()].sort((a, b) => {
+    // Filter by confluence quality if active
+    const allActive = [...SignalTracker.getActive()];
+    let active = allActive;
+    if (activeSignalFilter && activeSignalFilter !== 'all') {
+      active = allActive.filter(s => (s.confidence || '').toLowerCase() === activeSignalFilter.toLowerCase());
+    }
+
+    active.sort((a, b) => {
       // 15m signals always on top
       if (a.timeframe === '15m' && b.timeframe !== '15m') return -1;
       if (b.timeframe === '15m' && a.timeframe !== '15m') return 1;
       // Then by creation time (newest first)
       return b.createdAt - a.createdAt;
     });
+
     const sc = document.getElementById('signalsList');
+    if (!sc) return;
+
     if (active.length === 0) {
-      sc.innerHTML = '<div class="no-signals onboarding-state">☕ Esperando confluencia institucional en BTC/USDT. ¡Consulta las Reglas de Oro de la Guía SMC!</div>';
+      if (activeSignalFilter !== 'all') {
+        sc.innerHTML = `<div class="no-signals onboarding-state">🔍 No hay señales activas con confluencia <b>${activeSignalFilter.toUpperCase()}</b> en este momento.</div>`;
+      } else {
+        sc.innerHTML = '<div class="no-signals onboarding-state">☕ Esperando confluencia institucional en BTC/USDT. ¡Consulta las Reglas de Oro de la Guía SMC!</div>';
+      }
     } else {
+      const currentBtcPrice = candleData[currentTimeframe] && candleData[currentTimeframe].length > 0
+        ? candleData[currentTimeframe][candleData[currentTimeframe].length - 1].close : 0;
+
       sc.innerHTML = active.map(s => {
         const age = Math.floor((Date.now() - s.createdAt) / 60000);
         const ageStr = age < 60 ? `${age}m` : `${Math.floor(age / 60)}h ${age % 60}m`;
         const feasibleClass = s.feasible ? 'feasible-yes' : 'feasible-no';
         const feasibleIcon = s.feasible ? '✅' : '⛔';
+
+        // Calculate visual progress to TP vs SL
+        let progressPct = 50;
+        let isMovingToTP = true;
+        if (currentBtcPrice > 0) {
+          if (s.type === 'long') {
+            if (currentBtcPrice >= s.entry) {
+              const totalDist = s.tp - s.entry;
+              progressPct = totalDist > 0 ? Math.min(100, Math.max(10, ((currentBtcPrice - s.entry) / totalDist) * 100)) : 50;
+              isMovingToTP = true;
+            } else {
+              const totalDist = s.entry - s.sl;
+              progressPct = totalDist > 0 ? Math.min(100, Math.max(10, ((s.entry - currentBtcPrice) / totalDist) * 100)) : 50;
+              isMovingToTP = false;
+            }
+          }
+        }
 
         return `
           <div class="signal-card ${s.type}">
@@ -802,6 +856,19 @@
               <div class="signal-detail"><span class="signal-detail-label">TF</span><span class="signal-detail-value">${s.timeframe}</span></div>
               <div class="signal-detail"><span class="signal-detail-label">Hace</span><span class="signal-detail-value">${ageStr}</span></div>
             </div>
+
+            <!-- Visual Progress Bar -->
+            <div class="trade-progress-container">
+              <div class="trade-progress-labels">
+                <span style="color:#ef5350;">🛑 ${fp(s.sl)}</span>
+                <span style="color:#fff;font-weight:700;">$ ${fp(currentBtcPrice)}</span>
+                <span style="color:#00e676;">🎯 ${fp(s.tp)}</span>
+              </div>
+              <div class="trade-progress-track">
+                <div class="trade-progress-fill ${isMovingToTP ? 'positive' : 'negative'}" style="width: ${progressPct}%;"></div>
+              </div>
+            </div>
+
             ${s.refined ? `
             <div class="refined-entry-badge">
               <div class="refined-header">🎯 ENTRADA REFINADA (LTF)</div>
@@ -988,49 +1055,261 @@
         header.parentElement.classList.toggle('collapsed');
       });
     });
+
+    // Sound button toggle
+    const soundBtn = document.getElementById('soundToggleBtn');
+    if (soundBtn) {
+      const isMuted = localStorage.getItem('sound_muted') === 'true';
+      if (isMuted) {
+        soundBtn.textContent = '🔇 Silencio';
+        soundBtn.classList.add('muted');
+      } else {
+        soundBtn.textContent = '🔊 Sonido';
+        soundBtn.classList.remove('muted');
+      }
+      soundBtn.addEventListener('click', () => {
+        const currentlyMuted = localStorage.getItem('sound_muted') === 'true';
+        if (currentlyMuted) {
+          localStorage.setItem('sound_muted', 'false');
+          soundBtn.textContent = '🔊 Sonido';
+          soundBtn.classList.remove('muted');
+          playMoneySound();
+        } else {
+          localStorage.setItem('sound_muted', 'true');
+          soundBtn.textContent = '🔇 Silencio';
+          soundBtn.classList.add('muted');
+        }
+      });
+    }
+
+    // Signal Confluence Filter
+    const filterGroup = document.getElementById('signalFilterGroup');
+    if (filterGroup) {
+      filterGroup.querySelectorAll('.btn-filter-conf').forEach(btn => {
+        btn.addEventListener('click', () => {
+          filterGroup.querySelectorAll('.btn-filter-conf').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          activeSignalFilter = btn.dataset.filter || 'all';
+          renderTracker();
+        });
+      });
+    }
+
+    // Trade Entry Modal wiring
+    const entryOverlay = document.getElementById('entryOverlay');
+    const entryClose = document.getElementById('entryClose');
+    const entryCancelBtn = document.getElementById('entryCancelBtn');
+    const entryConfirmBtn = document.getElementById('entryConfirmBtn');
+    const entryPriceInput = document.getElementById('entryPriceInput');
+
+    const closeEntryModal = () => {
+      if (entryOverlay) entryOverlay.classList.remove('visible');
+      pendingEntrySignal = null;
+    };
+    if (entryClose) entryClose.addEventListener('click', closeEntryModal);
+    if (entryCancelBtn) entryCancelBtn.addEventListener('click', closeEntryModal);
+    if (entryOverlay) entryOverlay.addEventListener('click', (e) => { if (e.target === e.currentTarget) closeEntryModal(); });
+
+    if (entryConfirmBtn) {
+      entryConfirmBtn.addEventListener('click', () => {
+        if (!pendingEntrySignal || !entryPriceInput) return;
+        const price = parseFloat(entryPriceInput.value);
+        if (isNaN(price) || price <= 0) {
+          entryPriceInput.style.borderColor = '#ef5350';
+          return;
+        }
+        MyTrades.addTrade(pendingEntrySignal, price);
+        closeEntryModal();
+        renderMyTrades();
+        playMoneySound();
+      });
+    }
+
+    // Trade Close Modal wiring
+    const closeOverlay = document.getElementById('closeTradeOverlay');
+    const closeTradeClose = document.getElementById('closeTradeClose');
+    const closeCancelBtn = document.getElementById('closeCancelBtn');
+    const closeConfirmBtn = document.getElementById('closeConfirmBtn');
+    const closePriceInput = document.getElementById('closePriceInput');
+
+    const closeCloseModal = () => {
+      if (closeOverlay) closeOverlay.classList.remove('visible');
+      pendingCloseTradeId = null;
+    };
+    if (closeTradeClose) closeTradeClose.addEventListener('click', closeCloseModal);
+    if (closeCancelBtn) closeCancelBtn.addEventListener('click', closeCloseModal);
+    if (closeOverlay) closeOverlay.addEventListener('click', (e) => { if (e.target === e.currentTarget) closeCloseModal(); });
+
+    if (closeConfirmBtn) {
+      closeConfirmBtn.addEventListener('click', () => {
+        if (!pendingCloseTradeId || !closePriceInput) return;
+        const price = parseFloat(closePriceInput.value);
+        if (isNaN(price) || price <= 0) {
+          closePriceInput.style.borderColor = '#ef5350';
+          return;
+        }
+        MyTrades.closeTrade(pendingCloseTradeId, price, 'manual');
+        closeCloseModal();
+        renderMyTrades();
+      });
+    }
   }
 
   function fp(price) { return price ? Number(price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '--'; }
 
-  // Handle user entry
+  // Draw active trade lines dynamically on Lightweight Chart
+  function drawMyTrades(currentPrice) {
+    if (!candleSeries) return;
+    if (drawnObjects.myTrades && drawnObjects.myTrades.length > 0) {
+      for (const line of drawnObjects.myTrades) {
+        try { candleSeries.removePriceLine(line); } catch (e) { /* ignore */ }
+      }
+    }
+    drawnObjects.myTrades = [];
+
+    const openTrades = MyTrades.getOpen();
+    if (!openTrades || openTrades.length === 0) return;
+
+    for (const t of openTrades) {
+      let currentPnl = 0;
+      if (currentPrice > 0) {
+        currentPnl = t.type === 'long'
+          ? ((currentPrice - t.entryPrice) / t.entryPrice * 100).toFixed(2)
+          : ((t.entryPrice - currentPrice) / t.entryPrice * 100).toFixed(2);
+      }
+      const pnlToTP = t.type === 'long'
+        ? ((t.tp - t.entryPrice) / t.entryPrice * 100).toFixed(2)
+        : ((t.entryPrice - t.tp) / t.entryPrice * 100).toFixed(2);
+      const pnlToSL = t.type === 'long'
+        ? ((t.sl - t.entryPrice) / t.entryPrice * 100).toFixed(2)
+        : ((t.entryPrice - t.sl) / t.entryPrice * 100).toFixed(2);
+
+      // Entry line (Blue solid)
+      const entryLine = candleSeries.createPriceLine({
+        price: t.entryPrice,
+        color: '#2196f3',
+        lineWidth: 2,
+        lineStyle: 0,
+        axisLabelVisible: true,
+        title: `📍 ENTRADA (${currentPnl >= 0 ? '+' : ''}${currentPnl}%)`
+      });
+      drawnObjects.myTrades.push(entryLine);
+
+      // TP line (Green dashed)
+      const tpLine = candleSeries.createPriceLine({
+        price: t.tp,
+        color: '#00e676',
+        lineWidth: 2,
+        lineStyle: 2,
+        axisLabelVisible: true,
+        title: `🎯 TP (+${pnlToTP}%)`
+      });
+      drawnObjects.myTrades.push(tpLine);
+
+      // SL line (Red dashed or Gold for Breakeven)
+      const slLine = candleSeries.createPriceLine({
+        price: t.sl,
+        color: t.isBreakeven ? '#ffd600' : '#ef5350',
+        lineWidth: 2,
+        lineStyle: 2,
+        axisLabelVisible: true,
+        title: t.isBreakeven ? `🛡️ BREAKEVEN (${fp(t.sl)})` : `🛑 SL (${pnlToSL}%)`
+      });
+      drawnObjects.myTrades.push(slLine);
+    }
+  }
+
+  // Handle user entry via Custom Dark Modal
   window.handleEntry = function (signalId) {
     const signal = SignalTracker.getActive().find(s => s.id === signalId);
     if (!signal) return;
+    pendingEntrySignal = signal;
 
-    const priceInput = prompt(`¿A qué precio entraste? (${signal.type.toUpperCase()})\nPrecio sugerido: ${signal.entry.toFixed(2)}`);
-    if (!priceInput) return;
+    const entryTypeEl = document.getElementById('entryModalType');
+    const entrySugEl = document.getElementById('entryModalSuggested');
+    const entryTPEl = document.getElementById('entryModalTP');
+    const entrySLEl = document.getElementById('entryModalSL');
+    const entryRREl = document.getElementById('entryModalRR');
+    const entryInput = document.getElementById('entryPriceInput');
+    const entryOverlay = document.getElementById('entryOverlay');
 
-    const entryPrice = parseFloat(priceInput.replace(',', ''));
-    if (isNaN(entryPrice) || entryPrice <= 0) {
-      alert('Precio inválido');
-      return;
+    const bestEntry = signal.refined ? signal.refined.entry : signal.entry;
+    const bestSL = signal.refined ? signal.refined.sl : signal.sl;
+    const bestRR = signal.refined ? signal.refined.rr : signal.rr;
+
+    if (entryTypeEl) {
+      entryTypeEl.textContent = signal.type === 'long' ? 'LONG (Alcista)' : 'SHORT (Bajista)';
+      entryTypeEl.className = signal.type === 'long' ? 'badge-type-long' : 'badge-type-short';
     }
+    if (entrySugEl) entrySugEl.textContent = `${fp(bestEntry)}`;
+    if (entryTPEl) entryTPEl.textContent = `${fp(signal.tp)}`;
+    if (entrySLEl) entrySLEl.textContent = `${fp(bestSL)}`;
+    if (entryRREl) entryRREl.textContent = `1:${bestRR}`;
+    if (entryInput) {
+      entryInput.value = bestEntry.toFixed(2);
+      entryInput.style.borderColor = '#30363d';
+    }
+    if (entryOverlay) entryOverlay.classList.add('visible');
+  };
 
-    MyTrades.addTrade(signal, entryPrice);
+  window.closeTradeAtPrice = function (tradeId, closePrice, reason) {
+    if (!tradeId || !closePrice) return;
+    MyTrades.closeTrade(tradeId, closePrice, reason);
     renderMyTrades();
   };
 
-  window.closeMyTrade = function (tradeId, reason) {
-    const priceInput = prompt('¿A qué precio cerraste?');
-    if (!priceInput) return;
-    const closePrice = parseFloat(priceInput.replace(',', ''));
-    if (isNaN(closePrice) || closePrice <= 0) return;
-
-    MyTrades.closeTrade(tradeId, closePrice, reason);
+  window.setTradeBreakeven = function (tradeId) {
+    if (!tradeId) return;
+    MyTrades.setBreakeven(tradeId);
     renderMyTrades();
+  };
+
+  window.openManualCloseModal = function (tradeId) {
+    const trade = MyTrades.getTrade(tradeId);
+    if (!trade) return;
+    pendingCloseTradeId = tradeId;
+
+    const currentPrice = candleData[currentTimeframe] && candleData[currentTimeframe].length > 0
+      ? candleData[currentTimeframe][candleData[currentTimeframe].length - 1].close : trade.entryPrice;
+
+    const priceDiff = trade.type === 'long'
+      ? currentPrice - trade.entryPrice
+      : trade.entryPrice - currentPrice;
+    const pnlPercent = ((priceDiff / trade.entryPrice) * 100).toFixed(2);
+
+    const closeEntryEl = document.getElementById('closeModalEntry');
+    const closeCurrEl = document.getElementById('closeModalCurrent');
+    const closePnlEl = document.getElementById('closeModalEstimatedPnL');
+    const closeInput = document.getElementById('closePriceInput');
+    const closeOverlay = document.getElementById('closeTradeOverlay');
+
+    if (closeEntryEl) closeEntryEl.textContent = `${fp(trade.entryPrice)}`;
+    if (closeCurrEl) closeCurrEl.textContent = `${fp(currentPrice)}`;
+    if (closePnlEl) {
+      closePnlEl.textContent = `${pnlPercent >= 0 ? '+' : ''}${pnlPercent}%`;
+      closePnlEl.style.color = pnlPercent >= 0 ? '#00e676' : '#ef5350';
+    }
+    if (closeInput) {
+      closeInput.value = currentPrice.toFixed(2);
+      closeInput.style.borderColor = '#30363d';
+    }
+    if (closeOverlay) closeOverlay.classList.add('visible');
   };
 
   function renderMyTrades() {
     const trades = MyTrades.getOpen();
     const container = document.getElementById('myTradesList');
+    const currentPrice = candleData[currentTimeframe] && candleData[currentTimeframe].length > 0
+      ? candleData[currentTimeframe][candleData[currentTimeframe].length - 1].close : 0;
+
+    // Draw active trades directly on the chart
+    drawMyTrades(currentPrice);
+
     if (!container) return;
 
     if (trades.length === 0) {
       container.innerHTML = '<div class="no-signals onboarding-state">📈 ¿Ejecutaste un trade? Presiona "📍 Entré" en una de las Señales Recomendadas abajo.</div>';
     } else {
-      const currentPrice = candleData[currentTimeframe] && candleData[currentTimeframe].length > 0
-        ? candleData[currentTimeframe][candleData[currentTimeframe].length - 1].close : 0;
-
       container.innerHTML = trades.map(t => {
         const pnlToTP = t.type === 'long'
           ? ((t.tp - t.entryPrice) / t.entryPrice * 100).toFixed(2)
@@ -1053,6 +1332,7 @@
           <div class="signal-card ${t.type}">
             <div class="signal-header">
               <span class="signal-type ${t.type}">${t.type === 'long' ? '↑ LONG' : '↓ SHORT'}</span>
+              ${t.isBreakeven ? '<span class="badge-be-active">🛡️ Breakeven</span>' : ''}
               <span class="position-pnl ${pnlClass}">${currentPnl >= 0 ? '+' : ''}${currentPnl}%</span>
             </div>
             <div class="signal-details">
@@ -1071,9 +1351,11 @@
               </div>
             </div>
             <div class="trade-actions">
-              <button class="btn-close-tp" onclick="closeMyTrade('${t.id}', 'tp')">✅ Cerré en TP</button>
-              <button class="btn-close-sl" onclick="closeMyTrade('${t.id}', 'sl')">❌ Cerré en SL</button>
-              <button class="btn-close-manual" onclick="closeMyTrade('${t.id}', 'manual')">📍 Cerré manual</button>
+              <button class="btn-action-market" onclick="closeTradeAtPrice('${t.id}', ${currentPrice}, 'manual')" title="Cerrar al precio de mercado actual">⚡ Mercado (${fp(currentPrice)})</button>
+              ${!t.isBreakeven ? `<button class="btn-action-be" onclick="setTradeBreakeven('${t.id}')" title="Mover Stop Loss al precio de entrada">🛡️ Breakeven</button>` : ''}
+              <button class="btn-close-tp" onclick="closeTradeAtPrice('${t.id}', ${t.tp}, 'tp')">✅ TP</button>
+              <button class="btn-close-sl" onclick="closeTradeAtPrice('${t.id}', ${t.sl}, 'sl')">❌ SL</button>
+              <button class="btn-close-manual" onclick="openManualCloseModal('${t.id}')">✏️ Editar Cierre</button>
             </div>
           </div>`;
       }).join('');
@@ -1522,6 +1804,7 @@
 
   // ===== 💰 MONEY SOUND — Web Audio API (no external files needed) =====
   function playMoneySound() {
+    if (localStorage.getItem('sound_muted') === 'true') return;
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;

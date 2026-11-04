@@ -40,6 +40,11 @@
         <span class="price-change" id="priceChange">--</span>
       </div>
       <div class="header-center">
+        <!-- Live Connection Status -->
+        <div class="connection-status" id="wsConnectionStatus" title="Estado de datos Binance en vivo">
+          <span class="status-dot live" id="wsStatusDot"></span>
+          <span class="status-text" id="wsStatusText">En Vivo (WS)</span>
+        </div>
         <div class="session-indicator" id="sessionIndicator">
           <span class="session-dot" id="sessionDot"></span>
           <span class="session-label" id="sessionLabel">--</span>
@@ -49,6 +54,7 @@
         </div>
       </div>
       <div class="header-right">
+        <button class="btn-guide" id="soundToggleBtn" title="Activar/Desactivar Sonido de Alerta">🔊 Sonido</button>
         <button class="btn-guide" id="tgBtn" title="Notificaciones Telegram">📨 Telegram</button>
         <button class="btn-guide" id="guideBtn">📖 Guía</button>
         <div class="timeframe-selector" id="timeframeSelector">
@@ -222,11 +228,17 @@
           </div>
         </div>
 
-
-
-        <!-- Recommended Signals -->
+        <!-- Recommended Signals with Filter -->
         <div class="panel-section">
-          <h3>🎯 Señales Recomendadas</h3>
+          <div class="signals-header-wrapper">
+            <h3>🎯 Señales Recomendadas</h3>
+            <div class="confluence-filter-group" id="signalFilterGroup">
+              <button class="btn-filter-conf active" data-filter="all">Todas</button>
+              <button class="btn-filter-conf" data-filter="high">Alta</button>
+              <button class="btn-filter-conf" data-filter="medium">Media</button>
+              <button class="btn-filter-conf" data-filter="low">Baja</button>
+            </div>
+          </div>
           <div class="signals-list" id="signalsList">
             <div class="no-signals">Sin señales activas</div>
           </div>
@@ -306,7 +318,7 @@
           <ul>
             <li><b style="color:#3fb950">HIGH</b> (6+ confluencias) — Alta probabilidad. Ideal para entrar.</li>
             <li><b style="color:#d29922">MEDIUM</b> (4-5 confluencias) — Buena señal, entra con precaución.</li>
-            <li><b style="color:#484f58">LOW</b> (3 confluencias) — Mínimo requerido. Mejor esperar o dejar pasar.</li>
+            <li><b style="color:#484f58">LOW</b> (2-3 confluencias) — Mínimo requerido. Mejor esperar o dejar pasar.</li>
           </ul>
         </div>
         <div class="guide-section">
@@ -348,6 +360,86 @@
       </div>
       <div class="guide-body" id="diagBody" style="display: flex; flex-direction: column; gap: 10px;">
         <!-- populated by js -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Trade Entry Modal (Estilizado oscuro, reemplaza prompt) -->
+  <div class="guide-overlay" id="entryOverlay">
+    <div class="guide-modal" style="max-width: 440px;">
+      <div class="guide-header">
+        <h2 id="entryModalTitle">📍 Registrar Entrada</h2>
+        <button class="guide-close" id="entryClose">✕</button>
+      </div>
+      <div class="guide-body">
+        <div class="modal-trade-summary">
+          <div class="modal-summary-row">
+            <span>Operación:</span>
+            <span id="entryModalType" class="badge-type-long">LONG</span>
+          </div>
+          <div class="modal-summary-row">
+            <span>Precio Sugerido:</span>
+            <span id="entryModalSuggested" class="mono-value">--</span>
+          </div>
+          <div class="modal-summary-row">
+            <span>Take Profit:</span>
+            <span id="entryModalTP" class="mono-value" style="color:#00e676;">--</span>
+          </div>
+          <div class="modal-summary-row">
+            <span>Stop Loss:</span>
+            <span id="entryModalSL" class="mono-value" style="color:#ef5350;">--</span>
+          </div>
+          <div class="modal-summary-row">
+            <span>Riesgo / Beneficio:</span>
+            <span id="entryModalRR" class="mono-value">1:2.0</span>
+          </div>
+        </div>
+
+        <div class="guide-section" style="margin-top:14px;">
+          <label style="display:block;margin-bottom:6px;font-size:13px;color:rgba(255,255,255,0.8);">Precio Real de Entrada ($):</label>
+          <input id="entryPriceInput" type="number" step="any" placeholder="Ej. 65420.50" style="width:100%;padding:10px 12px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#00e676;font-family:'JetBrains Mono', monospace;font-size:16px;font-weight:700;box-sizing:border-box;">
+        </div>
+
+        <div style="display:flex;gap:10px;margin-top:14px;">
+          <button id="entryConfirmBtn" style="flex:1;padding:12px;background:#238636;border:none;border-radius:6px;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">Confirmar Entrada</button>
+          <button id="entryCancelBtn" style="padding:12px 16px;background:rgba(255,255,255,0.1);border:none;border-radius:6px;color:#fff;font-size:14px;cursor:pointer;">Cancelar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Trade Close Modal (Estilizado oscuro, reemplaza prompt) -->
+  <div class="guide-overlay" id="closeTradeOverlay">
+    <div class="guide-modal" style="max-width: 440px;">
+      <div class="guide-header">
+        <h2 id="closeModalTitle">🏁 Cerrar Operación</h2>
+        <button class="guide-close" id="closeTradeClose">✕</button>
+      </div>
+      <div class="guide-body">
+        <div class="modal-trade-summary">
+          <div class="modal-summary-row">
+            <span>Mi Entrada:</span>
+            <span id="closeModalEntry" class="mono-value">--</span>
+          </div>
+          <div class="modal-summary-row">
+            <span>Precio Actual Mercado:</span>
+            <span id="closeModalCurrent" class="mono-value" style="color:#2196f3;">--</span>
+          </div>
+          <div class="modal-summary-row">
+            <span>PnL Estimado:</span>
+            <span id="closeModalEstimatedPnL" class="mono-value" style="font-weight:800;">--</span>
+          </div>
+        </div>
+
+        <div class="guide-section" style="margin-top:14px;">
+          <label style="display:block;margin-bottom:6px;font-size:13px;color:rgba(255,255,255,0.8);">Precio de Cierre ($):</label>
+          <input id="closePriceInput" type="number" step="any" style="width:100%;padding:10px 12px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#fff;font-family:'JetBrains Mono', monospace;font-size:16px;font-weight:700;box-sizing:border-box;">
+        </div>
+
+        <div style="display:flex;gap:10px;margin-top:14px;">
+          <button id="closeConfirmBtn" style="flex:1;padding:12px;background:#1f6feb;border:none;border-radius:6px;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">Confirmar Cierre</button>
+          <button id="closeCancelBtn" style="padding:12px 16px;background:rgba(255,255,255,0.1);border:none;border-radius:6px;color:#fff;font-size:14px;cursor:pointer;">Cancelar</button>
+        </div>
       </div>
     </div>
   </div>
