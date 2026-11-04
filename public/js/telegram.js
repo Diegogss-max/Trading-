@@ -77,15 +77,26 @@
   function formatSignalMsg(signal, btcPrice) {
     const fp = (n) => n ? Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
     const confUpper = String(signal.confidence || '').toUpperCase();
-    const conf = confUpper === 'HIGH'
+    
+    // Configuración visual según calidad de confluencia
+    const confTag = confUpper === 'HIGH'
+      ? '🟢 [ALTA CONFLUENCIA]'
+      : confUpper === 'MEDIUM'
+      ? '🟡 [MEDIA CONFLUENCIA]'
+      : '🔵 [BAJA CONFLUENCIA]';
+
+    const confDesc = confUpper === 'HIGH'
       ? '🟢 ALTA (HIGH)'
       : confUpper === 'MEDIUM'
       ? '🟡 MEDIA (MEDIUM)'
       : '🔵 BAJA (LOW)';
 
     const isLong = signal.type === 'long';
-    const headerTitle = isLong ? '🚀 <b>SEÑAL LONG — BTC/USDT</b>' : '🔻 <b>SEÑAL SHORT — BTC/USDT</b>';
-    const dirLabel = isLong ? 'LONG (Alcista)' : 'SHORT (Bajista)';
+    const typeLabel = isLong ? 'LONG (Alcista)' : 'SHORT (Bajista)';
+    const emoji = isLong ? '🚀' : '🔻';
+    
+    // Encabezado que inicia de inmediato con la calidad para que se vea en el banner/notificación emergente
+    const headerTitle = `${confTag} ${emoji} <b>SEÑAL ${isLong ? 'LONG' : 'SHORT'} — BTC/USDT</b>`;
     const kzLabel = signal.confluences && signal.confluences.find(c => c.includes('KZ')) ? `\n⏰ <b>Killzone:</b> ${signal.confluences.find(c => c.includes('KZ'))}` : '';
     const confluences = signal.confluences && signal.confluences.length
       ? `\n📋 <b>Confluencias:</b> ${signal.confluences.join(' · ')}`
@@ -94,13 +105,13 @@
     return (
       `${headerTitle}\n` +
       `━━━━━━━━━━━━━━━━━━\n` +
-      `📈 <b>Tipo:</b> ${dirLabel}\n` +
+      `🔥 <b>Calidad:</b> ${confDesc}\n` +
+      `📈 <b>Tipo:</b> ${typeLabel}\n` +
       `💰 <b>Precio actual:</b> $${fp(btcPrice)}\n` +
       `🎯 <b>Entrada:</b> $${fp(signal.entry)}\n` +
       `🛑 <b>Stop Loss:</b> $${fp(signal.sl)}\n` +
       `✅ <b>Take Profit:</b> $${fp(signal.tp)}\n` +
-      `⚖️ <b>R:R:</b> 1:${signal.rr}\n` +
-      `🔥 <b>Confluencia:</b> ${conf}` +
+      `⚖️ <b>R:R:</b> 1:${signal.rr}` +
       kzLabel +
       confluences +
       `\n\n📝 ${signal.reason || ''}\n` +
