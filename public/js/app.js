@@ -501,8 +501,13 @@
       }
       lastSignalTime = now;
       renderTracker();
-      // 💰 Money sound alert on new entry signal
-      playMoneySound();
+      // 💰 Sound alert — tone depends on best confluence level in batch
+      const bestConf = refinedSignals.reduce((best, s) => {
+        const rank = { high: 2, medium: 1, low: 0 };
+        const c = (s.confidence || '').toLowerCase();
+        return (rank[c] ?? -1) > (rank[best] ?? -1) ? c : best;
+      }, 'low');
+      playSignalSound(bestConf);
       // 📨 Telegram notification
       const currentBtcPrice = candles.length > 0 ? candles[candles.length - 1].close : 0;
       if (window.TelegramNotifier) window.TelegramNotifier.notifySignals(refinedSignals, currentBtcPrice);
@@ -1073,7 +1078,7 @@
           localStorage.setItem('sound_muted', 'false');
           soundBtn.textContent = '🔊 Sonido';
           soundBtn.classList.remove('muted');
-          playMoneySound();
+          playSignalSound('high');
         } else {
           localStorage.setItem('sound_muted', 'true');
           soundBtn.textContent = '🔇 Silencio';
@@ -1121,7 +1126,7 @@
         MyTrades.addTrade(pendingEntrySignal, price);
         closeEntryModal();
         renderMyTrades();
-        playMoneySound();
+        playSignalSound('high');
       });
     }
 
@@ -1802,38 +1807,32 @@
 
 
 
-  // ===== 💰 MONEY SOUND — Web Audio API (no external files needed) =====
-  function playMoneySound() {
+  // ===== 🔊 SIGNAL SOUNDS — distinct tones per confluence level =====
+  // playSignalSound(confidence) — 'high' | 'medium' | 'low'
+  function playSignalSound(confidence) {
     if (localStorage.getItem('sound_muted') === 'true') return;
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
       const ctx = new AudioCtx();
-
-      // Resume context if it was suspended (browser autoplay policy)
       if (ctx.state === 'suspended') ctx.resume();
 
-      // Helper: play a single metallic "ding" tone
-      function playDing(startTime, freq, duration, gainVal) {
+      // ── Shared helpers ───────────────────────────────────────────────
+      function playDing(startTime, freq, duration, gainVal, oscType = 'sine') {
         const osc      = ctx.createOscillator();
         const gainNode = ctx.createGain();
         const dist     = ctx.createWaveShaper();
-
-        // Slight overdrive for metallic warmth
-        const curve = new Float32Array(256);
+        const curve    = new Float32Array(256);
         for (let i = 0; i < 256; i++) {
           const x = (i * 2) / 256 - 1;
           curve[i] = (Math.PI + 80) * x / (Math.PI + 80 * Math.abs(x));
         }
-        dist.curve = curve;
-
+        dist.curve    = curve;
         osc.connect(dist);
         dist.connect(gainNode);
         gainNode.connect(ctx.destination);
-
-        osc.type = 'sine';
+        osc.type = oscType;
         osc.frequency.setValueAtTime(freq, startTime);
-        // Quick attack, slow exponential decay — like a coin hitting metal
         gainNode.gain.setValueAtTime(0, startTime);
         gainNode.gain.linearRampToValueAtTime(gainVal, startTime + 0.008);
         gainNode.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
@@ -1841,7 +1840,6 @@
         osc.stop(startTime + duration);
       }
 
-      // Helper: short noise burst (coin rattle)
       function playRattle(startTime, duration, gainVal) {
         const bufSize = Math.floor(ctx.sampleRate * duration);
         const buf     = ctx.createBuffer(1, bufSize, ctx.sampleRate);
@@ -1864,22 +1862,38 @@
         src.start(startTime);
       }
 
-      const t = ctx.currentTime + 0.05; // slight offset to avoid click
+      const t = ctx.currentTime + 0.05;
+      const lvl = (confidence || 'low').toLowerCase();
 
-      // Sequence: 3 ascending coin dings + rattle — classic "cha-ching" 💰
-      playDing(t,        1047, 0.55, 0.35); // Do5
-      playRattle(t,      0.08, 0.12);
-      playDing(t + 0.13, 1319, 0.55, 0.30); // Mi5
-      playRattle(t+0.13, 0.08, 0.10);
-      playDing(t + 0.26, 1568, 0.80, 0.55); // Sol5 — the big one 💰
-      playRattle(t+0.26, 0.12, 0.18);
-      // Final sparkle: high harmonic
-      playDing(t + 0.38, 2093, 0.50, 0.20); // Do6
+      if (lvl === 'high') {
+        // 🟢 ALTA — classic full cha-ching: 4 ascending dings + rattles (loud & celebratory)
+        playDing(t,        1047, 0.55, 0.35); // Do5
+        playRattle(t,      0.08, 0.12);
+        playDing(t + 0.13, 1319, 0.55, 0.30); // Mi5
+        playRattle(t+0.13, 0.08, 0.10);
+        playDing(t + 0.26, 1568, 0.80, 0.55); // Sol5 — the big one 💰
+        playRattle(t+0.26, 0.12, 0.18);
+        playDing(t + 0.38, 2093, 0.50, 0.20); // Do6 sparkle
+        playRattle(t+0.38, 0.06, 0.08);
+
+      } else if (lvl === 'medium') {
+        // 🟡 MEDIA — 2 smooth bell dings, mid-range, moderate volume
+        playDing(t,        880,  0.60, 0.28); // La4 — warm bell
+        playDing(t + 0.18, 1109, 0.70, 0.22); // Re5 — softer second bell
+        playRattle(t+0.18, 0.06, 0.06);
+
+      } else {
+        // 🔵 BAJA — 1 single soft low-pitched blip, barely intrusive
+        playDing(t,  660, 0.45, 0.14, 'triangle'); // Mi4 — quiet & round
+      }
 
     } catch (e) {
       console.warn('Signal audio unavailable:', e);
     }
   }
+
+  // Legacy alias kept for any external callers
+  function playMoneySound() { playSignalSound('high'); }
 
   document.addEventListener('DOMContentLoaded', init);
 })();
