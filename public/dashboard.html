@@ -10,6 +10,7 @@
   <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
   <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
   <script src="js/smc.js"></script>
+  <script src="js/orb.js"></script>
   <script src="js/simulator.js"></script>
   <script src="js/mytrades.js"></script>
 </head>
@@ -102,34 +103,84 @@
           <h2>Panel de Análisis</h2>
         </div>
 
-        <!-- Visualización Toggles -->
+        <!-- Visualización & Motores Toggles -->
         <div class="panel-section visualization-controls">
-          <h3>👁️ Visualización</h3>
-          <div class="control-toggles">
-            <label class="toggle-control">
-              <input type="checkbox" id="toggle-bos" checked>
-              <span>Mostrar BOS</span>
+          <h3>👁️ Capas & Motores</h3>
+          <div>
+            <div class="layer-group-label">Capas Visuales SMC / ICT</div>
+            <div class="control-toggles">
+              <label class="toggle-control">
+                <input type="checkbox" id="toggle-bos" checked>
+                <span>Mostrar BOS</span>
+              </label>
+              <label class="toggle-control">
+                <input type="checkbox" id="toggle-choch" checked>
+                <span>Mostrar CHoCH</span>
+              </label>
+              <label class="toggle-control">
+                <input type="checkbox" id="toggle-ob" checked>
+                <span>Mostrar Order Blocks</span>
+              </label>
+              <label class="toggle-control">
+                <input type="checkbox" id="toggle-fvg" checked>
+                <span>Mostrar FVGs</span>
+              </label>
+              <label class="toggle-control">
+                <input type="checkbox" id="toggle-liq" checked>
+                <span>Mostrar Liquidez</span>
+              </label>
+              <label class="toggle-control">
+                <input type="checkbox" id="toggle-kz" checked>
+                <span>Mostrar Killzones</span>
+              </label>
+            </div>
+
+            <div class="layer-group-label" style="margin-top:12px;">Capas Visuales ORB (Apertura)</div>
+            <div class="control-toggles">
+              <label class="toggle-control orb-toggle">
+                <input type="checkbox" id="toggle-orb-range" checked>
+                <span>ORB High / Low (15m)</span>
+              </label>
+              <label class="toggle-control orb-toggle">
+                <input type="checkbox" id="toggle-orb-events" checked>
+                <span>Ruptura 5m / Gatillo 1m</span>
+              </label>
+            </div>
+
+            <div class="layer-group-label" style="margin-top:12px;">Generador de Señales (Convivencia)</div>
+            <div class="control-toggles">
+              <label class="toggle-control">
+                <input type="checkbox" id="toggle-engine-smc" checked>
+                <span>Motor SMC / ICT</span>
+              </label>
+              <label class="toggle-control orb-toggle">
+                <input type="checkbox" id="toggle-engine-orb" checked>
+                <span>Motor ORB (15m▸5m▸1m)</span>
+              </label>
+            </div>
+            <label class="toggle-control" style="margin-top:8px;" title="Evita alertas automáticas de ORB en contra de la tendencia de 1.000 velas y volumen, manteniendo siempre el dibujo en el gráfico">
+              <input type="checkbox" id="toggle-orb-strict-p1" checked>
+              <span>Filtro P1 estricto en alertas ORB (anti-choque)</span>
             </label>
-            <label class="toggle-control">
-              <input type="checkbox" id="toggle-choch" checked>
-              <span>Mostrar CHoCH</span>
-            </label>
-            <label class="toggle-control">
-              <input type="checkbox" id="toggle-ob" checked>
-              <span>Mostrar Order Blocks</span>
-            </label>
-            <label class="toggle-control">
-              <input type="checkbox" id="toggle-fvg" checked>
-              <span>Mostrar FVGs</span>
-            </label>
-            <label class="toggle-control">
-              <input type="checkbox" id="toggle-liq" checked>
-              <span>Mostrar Liquidez</span>
-            </label>
-            <label class="toggle-control">
-              <input type="checkbox" id="toggle-kz" checked>
-              <span>Mostrar Killzones</span>
-            </label>
+          </div>
+        </div>
+
+        <!-- ORB Daily Opening Range Panel -->
+        <div class="panel-section orb-panel-section">
+          <h3>🌅 Opening Range Breakout (ORB)</h3>
+          <div class="orb-panel-body">
+            <div class="orb-tz-row">
+              <label for="orbTzSelect" class="orb-tz-label">Apertura / DST:</label>
+              <select id="orbTzSelect" class="orb-tz-select">
+                <option value="auto_ny">09:30 NY (Auto DST · 10:30 CL verano)</option>
+                <option value="chile_1030">10:30 Chile Fijo (America/Santiago)</option>
+                <option value="utc_1330">13:30 UTC (EDT Verano NY fijo)</option>
+                <option value="utc_1430">14:30 UTC (EST Invierno NY fijo)</option>
+              </select>
+            </div>
+            <div id="orbStatusCard" class="orb-status-card">
+              <div class="no-signals" style="padding:8px 0;">Calculando rango diario de apertura...</div>
+            </div>
           </div>
         </div>
 
@@ -228,19 +279,26 @@
           </div>
         </div>
 
-        <!-- Recommended Signals with Filter -->
+        <!-- Recommended Signals with Strategy & Confluence Filter -->
         <div class="panel-section">
-          <div class="signals-header-wrapper">
-            <h3>🎯 Señales Recomendadas</h3>
-            <div class="confluence-filter-group" id="signalFilterGroup">
-              <button class="btn-filter-conf active" data-filter="all">Todas</button>
-              <button class="btn-filter-conf" data-filter="high">Alta</button>
-              <button class="btn-filter-conf" data-filter="medium">Media</button>
-              <button class="btn-filter-conf" data-filter="low">Baja</button>
+          <h3>🎯 Señales Recomendadas (Ranking P1▸P2▸P3)</h3>
+          <div>
+            <div class="signals-header-wrapper" style="margin-bottom:6px;">
+              <div class="confluence-filter-group" id="strategyFilterGroup" title="Filtrar por estrategia">
+                <button class="btn-filter-conf active" data-strategy="all">Ambas</button>
+                <button class="btn-filter-conf" data-strategy="SMC">SMC/ICT</button>
+                <button class="btn-filter-conf" data-strategy="ORB">ORB</button>
+              </div>
+              <div class="confluence-filter-group" id="signalFilterGroup" title="Filtrar por nivel de confianza">
+                <button class="btn-filter-conf active" data-filter="all">Todas</button>
+                <button class="btn-filter-conf" data-filter="high">Alta</button>
+                <button class="btn-filter-conf" data-filter="medium">Media</button>
+                <button class="btn-filter-conf" data-filter="low">Baja</button>
+              </div>
             </div>
-          </div>
-          <div class="signals-list" id="signalsList">
-            <div class="no-signals">Sin señales activas</div>
+            <div class="signals-list" id="signalsList">
+              <div class="no-signals">Sin señales activas</div>
+            </div>
           </div>
         </div>
 
@@ -273,6 +331,8 @@
         <div class="panel-section legend-section">
           <h3>Leyenda</h3>
           <div class="legend">
+            <div class="legend-item"><span class="legend-color" style="background:#00e5ff"></span> ORB High (15m)</div>
+            <div class="legend-item"><span class="legend-color" style="background:#ff4081"></span> ORB Low (15m)</div>
             <div class="legend-item"><span class="legend-color" style="background:#00e676"></span> OB Alcista</div>
             <div class="legend-item"><span class="legend-color" style="background:#ff1744"></span> OB Bajista</div>
             <div class="legend-item"><span class="legend-color" style="background:#ce93d8"></span> FVG Alcista</div>
@@ -329,6 +389,7 @@
         <div class="guide-section">
           <h3>📊 Qué Significan las Líneas</h3>
           <ul>
+            <li><b style="color:#00e5ff">━━ ORB High</b> / <b style="color:#ff4081">━━ ORB Low</b> — Rango de apertura diario (1ra vela 15m 09:30 NY). Ruptura confirmada en 5m + entrada afinada en 1m.</li>
             <li><b style="color:#00e676">━━ OB Bull</b> — Order Block alcista. Zona de compra institucional.</li>
             <li><b style="color:#ff1744">━━ OB Bear</b> — Order Block bajista. Zona de venta institucional.</li>
             <li><b style="color:#ce93d8">┄┄ FVG Bull</b> — Fair Value Gap alcista. Imbalance que el precio tiende a llenar.</li>

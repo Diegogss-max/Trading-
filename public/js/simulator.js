@@ -21,17 +21,31 @@ const SignalTracker = (function () {
   }
 
   function addSignal(signal) {
-    const isDup = activeSignals.some(s => s.type === signal.type && Math.abs(s.entry - signal.entry) < signal.entry * 0.001 && Date.now() - s.createdAt < 60000);
+    const sigStrategy = signal.strategy || 'SMC';
+    const isDup = activeSignals.some(
+      s =>
+        (s.strategy || 'SMC') === sigStrategy &&
+        s.type === signal.type &&
+        Math.abs(s.entry - signal.entry) < signal.entry * 0.001 &&
+        Date.now() - s.createdAt < 180000
+    );
     if (isDup) return null;
 
     const tracked = {
       id: `s_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+      strategy: sigStrategy,
       type: signal.type,
       entry: signal.entry,
       sl: signal.sl,
       tp: signal.tp,
       rr: signal.rr,
       confidence: signal.confidence,
+      rankScore: signal.rankScore || 0,
+      priorityBreakdown: signal.priorityBreakdown || null,
+      confluences: signal.confluences || [],
+      refined: signal.refined || null,
+      hasRefinedEntry: !!signal.hasRefinedEntry,
+      orbMeta: signal.orbMeta || null,
       reason: signal.reason,
       timeframe: signal.timeframe || '15m',
       createdAt: Date.now(),

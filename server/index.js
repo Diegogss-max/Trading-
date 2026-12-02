@@ -14,6 +14,7 @@ const { getCurrentSession, getSessionForTime } = require('./smc/sessions');
 const { analyzeDisplacement, analyzeRangeDisplacement } = require('./smc/displacement');
 const { analyzeVolume, getVolumeAtIndex } = require('./smc/volume');
 const { detectPatterns } = require('./smc/patterns');
+const { analyzeORB } = require('./orb/orbEngine');
 const { SignalHistory } = require('./signalHistory');
 const { TradeSimulator } = require('./simulator');
 const { getMacroNews } = require('./news');
@@ -159,7 +160,7 @@ function performAnalysis(timeframe) {
   const volume = analyzeVolume(candles);
   const patterns = detectPatterns(candles, structure);
 
-  const signals = generateSignals(candles, {
+  const smcSignals = generateSignals(candles, {
     structure,
     obs,
     fvgs,
@@ -172,10 +173,57 @@ function performAnalysis(timeframe) {
     patterns
   });
 
+  // Independent ORB Multi-Timeframe Analysis (15m -> 5m -> 1m)
+  const candles15m = candleData['15m'] || [];
+  const candles5m = candleData['5m'] || [];
+  const candles1m = candleData['1m'] || [];
+  const smc15mContext = timeframe === '15m'
+    ? { structure, obs, fvgs, liquidity, pd, volume, patterns }
+    : (candles15m.length >= 50
+        ? {
+            structure: analyzeStructure(candles15m),
+            obs: detectOrderBlocks(candles15m, analyzeStructure(candles15m)),
+            fvgs: detectFVG(candles15m),
+            liquidity: detectLiquidity(candles15m, analyzeStructure(candles15m)),
+            pd: calculatePremiumDiscount(candles15m, analyzeStructure(candles15m)),
+            volume: analyzeVolume(candles15m),
+            patterns: detectPatterns(candles15m, analyzeStructure(candles15m))
+          }
+        : null);
+
+  const orb = analyzeORB({
+    candles15m,
+    candles5m,
+    candles1m,
+    htfAnalysis,
+    smcContext: smc15mContext
+  });
+
+  // Cross-enrich SMC signals with Priority 3 ORB synergy when aligned on the active day
+  if (orb && orb.activeSession) {
+    const activeBrk = orb.activeSession.breakouts5m.find(b => !b.invalidated);
+    if (activeBrk) {
+      for (const sig of smcSignals) {
+        if (sig.type === activeBrk.direction) {
+          sig.confluences = [...(sig.confluences || []), 'ORB: Ruptura 5m a favor'];
+          sig.rankScore = (sig.rankScore || 100) + 2;
+          if (sig.priorityBreakdown && sig.priorityBreakdown.p3) {
+            sig.priorityBreakdown.p3.items.push('Coincidencia con Ruptura ORB 5m');
+            sig.priorityBreakdown.p3.score = Math.min(4, sig.priorityBreakdown.p3.score + 2);
+          }
+        }
+      }
+    }
+  }
+
+  // Merge and rank signals by Priority Hierarchy (P1 > P2 > P3) without strategy collisions
+  const signals = [...smcSignals, ...(timeframe === '1m' || timeframe === '5m' || timeframe === '15m' ? orb.signals : [])]
+    .sort((a, b) => (b.rankScore || 0) - (a.rankScore || 0));
+
   // Multi-timeframe summary
   const mtfSummary = getMTFSummary();
 
-  return { structure, obs, fvgs, liquidity, pd, signals, session, volume, patterns, mtfSummary };
+  return { structure, obs, fvgs, liquidity, pd, signals, smcSignals, orb, session, volume, patterns, mtfSummary };
 }
 
 function getMTFSummary() {

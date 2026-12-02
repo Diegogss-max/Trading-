@@ -1,0 +1,892 @@
+/**
+ * Opening Range Breakout (ORB) Engine — Client-Side Module
+ * Independent from SMC/ICT engine (public/js/smc.js).
+ *
+ * Implements:
+ * 1. Daily Opening Ranges (first 15m candle at 09:30 AM NY / 10:30 AM Chile in summer EDT,
+ *    with explicit & configurable timezone / DST modes).
+ * 2. Multi-Timeframe ORB Pipeline:
+ *    - Step 1 (15m): Extract ORB High, ORB Low, ORB Mid once 15m opening candle closes.
+ *    - Step 2 (5m):  Confirm breakout above ORB High or below ORB Low via closed body + displacement
+ *                    or 2-bar hold (filtering out wick-only touches).
+ *    - Step 3 (1m):  Refine & trigger entry in 1m (retest rejection or micro-continuation)
+ *                    with structural SL/TP and R:R validation.
+ * 3. Strict Separation of Visual Detection vs Automated Signal Generation:
+ *    - Visual detections (ranges, 5m breakouts, 1m entries, wick touches) are always computed
+ *      and exposed for chart rendering so the trader can evaluate setups directly.
+ *    - Automated signals follow the 3-Tier Priority Ranking:
+ *      * Priority 1 (Macro Filter): 1,000-candle Trend + Predominant Volume (A FAVOR vs EN CONTRA).
+ *      * Priority 2 (Primary Signal): Confirmed ORB 5m Breakout + 1m Execution.
+ *      * Priority 3 (Secondary Confluences): Candlestick/Chartist patterns + SMC/ICT synergy
+ *        (adds confidence weight without ever overriding Priority 1 or Priority 2).
+ */
+
+const ORB = (function () {
+  'use strict';
+
+  const STORAGE_KEY = 'forbes_orb_config_v1';
+
+  const DEFAULT_CONFIG = {
+    // 'auto_ny'    -> 09:30 AM America/New_York (automatic US DST: EDT=13:30 UTC / 10:30 CLST, EST=14:30 UTC / 11:30 CLST)
+    // 'chile_1030' -> 10:30 AM America/Santiago (fixed Chile local time)
+    // 'utc_1330'   -> 13:30 UTC (fixed NY Summer EDT / 10:30 CLST)
+    // 'utc_1430'   -> 14:30 UTC (fixed NY Winter EST / 11:30 CLST)
+    timezoneMode: 'auto_ny',
+    nyOpenHour: 9,
+    nyOpenMinute: 30,
+    chileOpenHour: 10,
+    chileOpenMinute: 30,
+    sessionWindowMinutes: 390, // 09:30 - 16:00 NY regular session (6.5h)
+    executionWindowMinutes: 90, // up to 90m after 5m breakout close to execute 1m entry
+    includeWeekends: true,
+    strictMacroFilter: true, // Blocks counter-P1 ORB setups from firing contradictory automated alerts
+    minRR: 1.2
+  };
+
+  let currentConfig = loadConfig();
+
+  function loadConfig() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          return { ...DEFAULT_CONFIG, ...JSON.parse(raw) };
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return { ...DEFAULT_CONFIG };
+  }
+
+  function updateConfig(partial) {
+    currentConfig = { ...currentConfig, ...partial };
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(currentConfig));
+      }
+    } catch (e) { /* ignore */ }
+    return { ...currentConfig };
+  }
+
+  function getConfig() {
+    return { ...currentConfig };
+  }
+
+  // Pre-instantiated Intl formatters for sub-millisecond performance across 1,000 bars
+  const nyFormatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZoneName: 'short'
+  });
+
+  const clFormatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Santiago',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZoneName: 'short'
+  });
+
+  function extractZonedParts(formatter, unixSec) {
+    const parts = formatter.formatToParts(new Date(unixSec * 1000));
+    const map = {};
+    for (const p of parts) {
+      if (p.type !== 'literal') map[p.type] = p.value;
+    }
+    const hour = parseInt(map.hour, 10) % 24;
+    const minute = parseInt(map.minute, 10);
+    return {
+      year: map.year,
+      month: map.month,
+      day: map.day,
+      dayKey: `${map.year}-${map.month}-${map.day}`,
+      shortDate: `${map.day}/${map.month}`,
+      weekday: map.weekday,
+      hour,
+      minute,
+      tzName: map.timeZoneName || ''
+    };
+  }
+
+  function getCandleTimeMeta(unixSec, config) {
+    const ny = extractZonedParts(nyFormatter, unixSec);
+    const cl = extractZonedParts(clFormatter, unixSec);
+    const d = new Date(unixSec * 1000);
+    const utcHour = d.getUTCHours();
+    const utcMinute = d.getUTCMinutes();
+    const utcDayKey = d.toISOString().slice(0, 10);
+
+    const isWeekend = ny.weekday === 'Sat' || ny.weekday === 'Sun';
+
+    let isOpeningCandle = false;
+    let dayKey = ny.dayKey;
+
+    switch (config.timezoneMode) {
+      case 'chile_1030':
+        isOpeningCandle = cl.hour === config.chileOpenHour && cl.minute === config.chileOpenMinute;
+        dayKey = cl.dayKey;
+        break;
+      case 'utc_1330':
+        isOpeningCandle = utcHour === 13 && utcMinute === 30;
+        dayKey = utcDayKey;
+        break;
+      case 'utc_1430':
+        isOpeningCandle = utcHour === 14 && utcMinute === 30;
+        dayKey = utcDayKey;
+        break;
+      case 'auto_ny':
+      default:
+        isOpeningCandle = ny.hour === config.nyOpenHour && ny.minute === config.nyOpenMinute;
+        dayKey = ny.dayKey;
+        break;
+    }
+
+    return {
+      ny,
+      cl,
+      utcHour,
+      utcMinute,
+      isWeekend,
+      isOpeningCandle,
+      dayKey,
+      shortDate: ny.shortDate,
+      nyLabel: `${String(ny.hour).padStart(2, '0')}:${String(ny.minute).padStart(2, '0')} NY (${ny.tzName || 'ET'})`,
+      clLabel: `${String(cl.hour).padStart(2, '0')}:${String(cl.minute).padStart(2, '0')} CL`
+    };
+  }
+
+  function getClosedCandles(candles) {
+    if (!Array.isArray(candles) || candles.length === 0) return [];
+    const last = candles[candles.length - 1];
+    if (last && last.closed === false && candles.length > 1) {
+      return candles.slice(0, -1);
+    }
+    return last && last.closed === false ? [] : candles;
+  }
+
+  function getAvgRange(candles, endIndex, period = 20) {
+    if (!candles || candles.length === 0) return 1;
+    const end = Math.min(endIndex, candles.length);
+    const start = Math.max(0, end - period);
+    let sum = 0;
+    let count = 0;
+    for (let i = start; i < end; i++) {
+      sum += candles[i].high - candles[i].low;
+      count++;
+    }
+    return count > 0 ? sum / count : 1;
+  }
+
+  /**
+   * Priority 1 Evaluator: 1,000-candle Macro Trend + Predominant Volume
+   */
+  function evaluatePriority1Context(direction, macroContext) {
+    const { primaryTrend = 'neutral', volumeBias = 'neutral', buyPercent = '50.0', sellPercent = '50.0' } = macroContext || {};
+    const targetBias = direction === 'long' ? 'bullish' : 'bearish';
+    const oppBias = direction === 'long' ? 'bearish' : 'bullish';
+
+    const trendAligned = primaryTrend === targetBias;
+    const volAligned = volumeBias === targetBias;
+    const trendOpposed = primaryTrend === oppBias;
+    const volOpposed = volumeBias === oppBias;
+
+    const trendText = primaryTrend === 'bullish' ? 'Alcista' : primaryTrend === 'bearish' ? 'Bajista' : 'Neutral';
+    const volText = volumeBias === 'bullish'
+      ? `Comprador (${buyPercent}%)`
+      : volumeBias === 'bearish'
+      ? `Vendedor (${sellPercent}%)`
+      : 'Equilibrado';
+
+    if (trendAligned && volAligned) {
+      return {
+        status: 'aligned',
+        weight: 100,
+        badge: 'A FAVOR P1',
+        shortBadge: '✓ A FAVOR',
+        summary: `A FAVOR de Tendencia 1.000v (${trendText}) y Volumen (${volText})`,
+        primaryTrend,
+        volumeBias
+      };
+    }
+
+    if (trendOpposed || volOpposed) {
+      return {
+        status: 'counter',
+        weight: 0,
+        badge: 'EN CONTRA P1',
+        shortBadge: '⚠ CONTRA P1',
+        summary: `EN CONTRA del Filtro Macro: Tendencia 1.000v ${trendText} · Volumen ${volText}`,
+        primaryTrend,
+        volumeBias
+      };
+    }
+
+    return {
+      status: 'partial',
+      weight: 50,
+      badge: 'P1 MIXTO',
+      shortBadge: '◐ MIXTO P1',
+      summary: `Contexto Macro Parcial: Tendencia 1.000v ${trendText} · Volumen ${volText}`,
+      primaryTrend,
+      volumeBias
+    };
+  }
+
+  /**
+   * Priority 3 Evaluator: Secondary Synergy with SMC/ICT POIs
+   */
+  function evaluateSMCSynergy(direction, entryPrice, smcContext) {
+    const items = [];
+    let bonusScore = 0;
+    if (!smcContext) return { items, bonusScore };
+
+    const { obs = [], fvgs = [], pd = null, structure = null } = smcContext;
+    const tolerance = entryPrice * 0.003;
+
+    if (direction === 'long') {
+      const nearBullOB = obs.some(
+        ob => ob.type === 'ob_bullish' && entryPrice >= ob.bottom - tolerance && entryPrice <= ob.top + tolerance
+      );
+      const nearBullFVG = fvgs.some(
+        f => f.type === 'fvg_bullish' && entryPrice >= f.bottom - tolerance && entryPrice <= f.top + tolerance
+      );
+      const hasBullBOS = structure && [...(structure.bos || []), ...(structure.choch || [])]
+        .slice(-3)
+        .some(b => b.type && b.type.includes('bullish'));
+
+      if (nearBullOB) {
+        bonusScore += 1;
+        items.push('SMC: Apoyo OB Alcista');
+      }
+      if (nearBullFVG) {
+        bonusScore += 1;
+        items.push('SMC: Confluencia FVG Alcista');
+      }
+      if (pd && pd.position === 'discount') {
+        bonusScore += 1;
+        items.push('SMC: Zona Descuento');
+      }
+      if (hasBullBOS && !nearBullOB && !nearBullFVG) {
+        bonusScore += 1;
+        items.push('SMC: BOS/CHoCH Alcista');
+      }
+    } else {
+      const nearBearOB = obs.some(
+        ob => ob.type === 'ob_bearish' && entryPrice >= ob.bottom - tolerance && entryPrice <= ob.top + tolerance
+      );
+      const nearBearFVG = fvgs.some(
+        f => f.type === 'fvg_bearish' && entryPrice >= f.bottom - tolerance && entryPrice <= f.top + tolerance
+      );
+      const hasBearBOS = structure && [...(structure.bos || []), ...(structure.choch || [])]
+        .slice(-3)
+        .some(b => b.type && b.type.includes('bearish'));
+
+      if (nearBearOB) {
+        bonusScore += 1;
+        items.push('SMC: Apoyo OB Bajista');
+      }
+      if (nearBearFVG) {
+        bonusScore += 1;
+        items.push('SMC: Confluencia FVG Bajista');
+      }
+      if (pd && pd.position === 'premium') {
+        bonusScore += 1;
+        items.push('SMC: Zona Premium');
+      }
+      if (hasBearBOS && !nearBearOB && !nearBearFVG) {
+        bonusScore += 1;
+        items.push('SMC: BOS/CHoCH Bajista');
+      }
+    }
+
+    return {
+      items,
+      bonusScore: Math.min(2, bonusScore)
+    };
+  }
+
+  function findORBTarget(entryPrice, direction, orbSession, smcContext) {
+    const orbSize = Math.max(orbSession.orbHigh - orbSession.orbLow, entryPrice * 0.002);
+    const candidates = [];
+
+    if (direction === 'long') {
+      candidates.push(orbSession.orbHigh + orbSize * 1.5);
+      candidates.push(orbSession.orbHigh + orbSize * 2.0);
+      if (smcContext) {
+        for (const liq of (smcContext.liquidity || [])) {
+          if (liq.type && liq.type.includes('high') && liq.price > entryPrice + orbSize * 0.8) {
+            candidates.push(liq.price);
+          }
+        }
+      }
+      candidates.sort((a, b) => a - b);
+    } else {
+      candidates.push(orbSession.orbLow - orbSize * 1.5);
+      candidates.push(orbSession.orbLow - orbSize * 2.0);
+      if (smcContext) {
+        for (const liq of (smcContext.liquidity || [])) {
+          if (liq.type && liq.type.includes('low') && liq.price < entryPrice - orbSize * 0.8) {
+            candidates.push(liq.price);
+          }
+        }
+      }
+      candidates.sort((a, b) => b - a);
+    }
+
+    const minMove = Math.max(orbSize * 1.0, entryPrice * 0.0025);
+    const valid = candidates.filter(t => Math.abs(t - entryPrice) >= minMove);
+    return valid.length > 0 ? valid[0] : candidates[0];
+  }
+
+  /**
+   * Step 1: Detect Daily Opening Ranges on 15m candles
+   */
+  function detectOpeningRanges15m(candles15m, config) {
+    if (!Array.isArray(candles15m) || candles15m.length === 0) return [];
+
+    const sessions = [];
+    const seenDays = new Set();
+
+    for (let i = 0; i < candles15m.length; i++) {
+      const c = candles15m[i];
+      const meta = getCandleTimeMeta(c.time, config);
+
+      if (!config.includeWeekends && meta.isWeekend) continue;
+      if (!meta.isOpeningCandle) continue;
+      if (seenDays.has(meta.dayKey)) continue;
+      seenDays.add(meta.dayKey);
+
+      const orbHigh = c.high;
+      const orbLow = c.low;
+      const orbMid = (orbHigh + orbLow) / 2;
+      const orbSize = orbHigh - orbLow;
+      const rangeEndTime = c.time + 15 * 60; // 09:45 NY
+      const sessionEndTime = c.time + config.sessionWindowMinutes * 60; // e.g., 16:00 NY
+      const visualEndTime = c.time + 22 * 3600;
+
+      sessions.push({
+        dayKey: meta.dayKey,
+        shortDate: meta.shortDate,
+        openTime: c.time,
+        rangeEndTime,
+        sessionEndTime,
+        visualEndTime,
+        orbHigh,
+        orbLow,
+        orbMid,
+        orbSize,
+        orbSizePct: c.open > 0 ? Number(((orbSize / c.open) * 100).toFixed(2)) : 0,
+        openPrice: c.open,
+        closePrice: c.close,
+        volume: c.volume,
+        isRangeClosed: c.closed !== false,
+        isWeekend: meta.isWeekend,
+        nyLabel: meta.nyLabel,
+        clLabel: meta.clLabel,
+        tzName: meta.ny.tzName || 'ET',
+        status: c.closed === false ? 'forming_range' : 'awaiting_breakout_5m',
+        unconfirmedTouches: [],
+        breakouts5m: [],
+        entries1m: []
+      });
+    }
+
+    for (let i = 0; i < sessions.length - 1; i++) {
+      sessions[i].visualEndTime = Math.min(sessions[i].visualEndTime, sessions[i + 1].openTime - 900);
+    }
+
+    return sessions;
+  }
+
+  /**
+   * Step 2: Detect 5m Confirmed Breakouts (filtering out simple wicks/touches)
+   */
+  function detectBreakouts5m(session, candles5m) {
+    if (!session.isRangeClosed || !Array.isArray(candles5m) || candles5m.length < 10) return;
+
+    const closed5m = getClosedCandles(candles5m);
+    let activeDirection = null;
+
+    for (let i = 1; i < closed5m.length; i++) {
+      const c = closed5m[i];
+      if (c.time < session.rangeEndTime) continue;
+      if (c.time >= session.sessionEndTime) break;
+
+      const prev = closed5m[i - 1];
+      const avgRange5m = getAvgRange(closed5m, i, 20);
+      const body = Math.abs(c.close - c.open);
+      const fullRange = Math.max(c.high - c.low, 1e-8);
+      const upperWick = c.high - Math.max(c.open, c.close);
+      const lowerWick = Math.min(c.open, c.close) - c.low;
+      const minBuffer = Math.max(session.orbSize * 0.04, avgRange5m * 0.08);
+
+      if (activeDirection === 'long' && c.close < session.orbMid) {
+        activeDirection = null;
+      } else if (activeDirection === 'short' && c.close > session.orbMid) {
+        activeDirection = null;
+      }
+
+      // Bullish 5m Breakout above ORB High
+      if (activeDirection !== 'long' && !session.breakouts5m.some(b => b.direction === 'long' && !b.invalidated)) {
+        const impulseBreak =
+          c.close > session.orbHigh + minBuffer &&
+          c.close > c.open &&
+          body >= avgRange5m * 0.25 &&
+          upperWick / fullRange <= 0.45;
+
+        const twoBarHold =
+          prev.time >= session.rangeEndTime &&
+          prev.close > session.orbHigh &&
+          c.close > session.orbHigh &&
+          c.close >= prev.close &&
+          c.close > c.open;
+
+        if (impulseBreak || twoBarHold) {
+          activeDirection = 'long';
+          session.breakouts5m.push({
+            direction: 'long',
+            time: c.time,
+            confirmCloseTime: c.time + 5 * 60,
+            closePrice: c.close,
+            openPrice: c.open,
+            high: c.high,
+            low: c.low,
+            confirmType: impulseBreak ? 'impulse_close_5m' : 'two_bar_hold_5m',
+            invalidated: false
+          });
+          continue;
+        } else if (c.high > session.orbHigh && c.close <= session.orbHigh + minBuffer) {
+          session.unconfirmedTouches.push({
+            direction: 'long',
+            time: c.time,
+            extremePrice: c.high,
+            closePrice: c.close
+          });
+        }
+      }
+
+      // Bearish 5m Breakout below ORB Low
+      if (activeDirection !== 'short' && !session.breakouts5m.some(b => b.direction === 'short' && !b.invalidated)) {
+        const impulseBreak =
+          c.close < session.orbLow - minBuffer &&
+          c.close < c.open &&
+          body >= avgRange5m * 0.25 &&
+          lowerWick / fullRange <= 0.45;
+
+        const twoBarHold =
+          prev.time >= session.rangeEndTime &&
+          prev.close < session.orbLow &&
+          c.close < session.orbLow &&
+          c.close <= prev.close &&
+          c.close < c.open;
+
+        if (impulseBreak || twoBarHold) {
+          activeDirection = 'short';
+          session.breakouts5m.push({
+            direction: 'short',
+            time: c.time,
+            confirmCloseTime: c.time + 5 * 60,
+            closePrice: c.close,
+            openPrice: c.open,
+            high: c.high,
+            low: c.low,
+            confirmType: impulseBreak ? 'impulse_close_5m' : 'two_bar_hold_5m',
+            invalidated: false
+          });
+          continue;
+        } else if (c.low < session.orbLow && c.close >= session.orbLow - minBuffer) {
+          session.unconfirmedTouches.push({
+            direction: 'short',
+            time: c.time,
+            extremePrice: c.low,
+            closePrice: c.close
+          });
+        }
+      }
+
+      for (const brk of session.breakouts5m) {
+        if (!brk.invalidated && !brk.triggered1m && c.time > brk.time) {
+          if (brk.direction === 'long' && c.close < session.orbMid) {
+            brk.invalidated = true;
+            brk.invalidatedTime = c.time;
+          } else if (brk.direction === 'short' && c.close > session.orbMid) {
+            brk.invalidated = true;
+            brk.invalidatedTime = c.time;
+          }
+        }
+      }
+    }
+
+    if (session.breakouts5m.some(b => !b.invalidated)) {
+      session.status = 'breakout_confirmed_5m';
+    } else if (session.unconfirmedTouches.length > 0) {
+      session.status = 'wick_touch_unconfirmed';
+    }
+  }
+
+  /**
+   * Step 3: Refine & Trigger 1m Entry Execution
+   */
+  function detectEntries1m(session, candles1m, config, macroContext, smcContext) {
+    if (!Array.isArray(candles1m) || candles1m.length < 20 || session.breakouts5m.length === 0) return;
+
+    const closed1m = getClosedCandles(candles1m);
+    if (closed1m.length === 0) return;
+    const earliest1mTime = closed1m[0].time;
+
+    for (const brk of session.breakouts5m) {
+      if (brk.confirmCloseTime < earliest1mTime - 600) continue;
+
+      const maxExecTime = brk.confirmCloseTime + config.executionWindowMinutes * 60;
+      let pauseOrPullbackSeen = false;
+      let pullbackExtreme = brk.direction === 'long' ? brk.low : brk.high;
+      let microSwingHigh = brk.high;
+      let microSwingLow = brk.low;
+
+      for (let i = 1; i < closed1m.length; i++) {
+        const c = closed1m[i];
+        if (c.time < brk.confirmCloseTime) continue;
+        if (c.time > maxExecTime) break;
+
+        const prev = closed1m[i - 1];
+        const avgRange1m = getAvgRange(closed1m, i, 20);
+        const body = Math.abs(c.close - c.open);
+
+        if (brk.direction === 'long') {
+          if (c.close < session.orbMid) {
+            brk.invalidated = true;
+            brk.invalidatedTime = c.time;
+            break;
+          }
+
+          pullbackExtreme = Math.min(pullbackExtreme, c.low);
+          const retestZoneTop = session.orbHigh + Math.max(session.orbSize * 0.22, avgRange1m * 0.9);
+
+          if (c.close <= c.open || c.low <= retestZoneTop) {
+            pauseOrPullbackSeen = true;
+          }
+
+          const isRetestTrigger =
+            (c.low <= retestZoneTop || prev.low <= retestZoneTop) &&
+            c.close > session.orbHigh &&
+            c.close > c.open &&
+            body >= avgRange1m * 0.22 &&
+            c.close >= prev.high;
+
+          const maxExtension = session.orbHigh + Math.max(session.orbSize * 0.8, avgRange1m * 4.5);
+          const isContinuationTrigger =
+            pauseOrPullbackSeen &&
+            c.close > microSwingHigh &&
+            c.close > session.orbHigh &&
+            c.close <= maxExtension &&
+            c.close > c.open &&
+            body >= avgRange1m * 0.35;
+
+          microSwingHigh = Math.max(microSwingHigh, c.high);
+
+          if (isRetestTrigger || isContinuationTrigger) {
+            const entryPrice = c.close;
+            const structuralFloor = Math.min(pullbackExtreme, session.orbHigh - session.orbSize * 0.25);
+            const cappedFloor = Math.max(session.orbLow - session.orbSize * 0.1, Math.min(structuralFloor, session.orbMid));
+            const sl = cappedFloor - Math.max(avgRange1m * 0.25, entryPrice * 0.0003);
+            const tp = findORBTarget(entryPrice, 'long', session, smcContext);
+            const risk = Math.abs(entryPrice - sl);
+            const reward = Math.abs(tp - entryPrice);
+            const rr = risk > 0 ? reward / risk : 0;
+
+            if (sl < entryPrice && tp > entryPrice && rr >= config.minRR) {
+              const p1 = evaluatePriority1Context('long', macroContext);
+              const triggerMode = isRetestTrigger ? 'retest_1m' : 'continuation_1m';
+
+              brk.triggered1m = true;
+              session.entries1m.push({
+                direction: 'long',
+                time: c.time,
+                entry: entryPrice,
+                sl,
+                tp,
+                rr: Number(rr.toFixed(2)),
+                triggerMode,
+                breakout5mTime: brk.time,
+                orbHigh: session.orbHigh,
+                orbLow: session.orbLow,
+                dayKey: session.dayKey,
+                p1
+              });
+              session.status = 'entry_triggered_1m';
+              break;
+            }
+          }
+        } else {
+          if (c.close > session.orbMid) {
+            brk.invalidated = true;
+            brk.invalidatedTime = c.time;
+            break;
+          }
+
+          pullbackExtreme = Math.max(pullbackExtreme, c.high);
+          const retestZoneBottom = session.orbLow - Math.max(session.orbSize * 0.22, avgRange1m * 0.9);
+
+          if (c.close >= c.open || c.high >= retestZoneBottom) {
+            pauseOrPullbackSeen = true;
+          }
+
+          const isRetestTrigger =
+            (c.high >= retestZoneBottom || prev.high >= retestZoneBottom) &&
+            c.close < session.orbLow &&
+            c.close < c.open &&
+            body >= avgRange1m * 0.22 &&
+            c.close <= prev.low;
+
+          const maxExtension = session.orbLow - Math.max(session.orbSize * 0.8, avgRange1m * 4.5);
+          const isContinuationTrigger =
+            pauseOrPullbackSeen &&
+            c.close < microSwingLow &&
+            c.close < session.orbLow &&
+            c.close >= maxExtension &&
+            c.close < c.open &&
+            body >= avgRange1m * 0.35;
+
+          microSwingLow = Math.min(microSwingLow, c.low);
+
+          if (isRetestTrigger || isContinuationTrigger) {
+            const entryPrice = c.close;
+            const structuralCeiling = Math.max(pullbackExtreme, session.orbLow + session.orbSize * 0.25);
+            const cappedCeiling = Math.min(session.orbHigh + session.orbSize * 0.1, Math.max(structuralCeiling, session.orbMid));
+            const sl = cappedCeiling + Math.max(avgRange1m * 0.25, entryPrice * 0.0003);
+            const tp = findORBTarget(entryPrice, 'short', session, smcContext);
+            const risk = Math.abs(sl - entryPrice);
+            const reward = Math.abs(entryPrice - tp);
+            const rr = risk > 0 ? reward / risk : 0;
+
+            if (sl > entryPrice && tp < entryPrice && rr >= config.minRR) {
+              const p1 = evaluatePriority1Context('short', macroContext);
+              const triggerMode = isRetestTrigger ? 'retest_1m' : 'continuation_1m';
+
+              brk.triggered1m = true;
+              session.entries1m.push({
+                direction: 'short',
+                time: c.time,
+                entry: entryPrice,
+                sl,
+                tp,
+                rr: Number(rr.toFixed(2)),
+                triggerMode,
+                breakout5mTime: brk.time,
+                orbHigh: session.orbHigh,
+                orbLow: session.orbLow,
+                dayKey: session.dayKey,
+                p1
+              });
+              session.status = 'entry_triggered_1m';
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Build full Priority-Ranked ORB Signals (P1 > P2 > P3)
+   */
+  function buildSignalFromEntry(entry, session, patterns15m, smcContext) {
+    const p1 = entry.p1;
+    const isRetest = entry.triggerMode === 'retest_1m';
+    const p2Score = isRetest ? 4 : 3;
+    const p2Label = isRetest
+      ? 'ORB 15m + Ruptura 5m + Retest 1m confirmado'
+      : 'ORB 15m + Ruptura 5m + Continuación 1m';
+
+    const secPatterns = (typeof SMC !== 'undefined' && SMC.getSecondaryPatternConfluence)
+      ? SMC.getSecondaryPatternConfluence(patterns15m, entry.direction)
+      : { bonusScore: 0, labels: [] };
+    const smcSynergy = evaluateSMCSynergy(entry.direction, entry.entry, smcContext);
+
+    const p3Items = [...smcSynergy.items, ...secPatterns.labels];
+    const p3Score = Math.min(4, secPatterns.bonusScore + smcSynergy.bonusScore);
+
+    // Priority composite rank: P1 (100/50/0) + P2*10 (30-40) + P3 (0-4)
+    const rankScore = p1.weight + p2Score * 10 + p3Score;
+
+    let confidence = 'low';
+    if (p1.status === 'aligned' && (p2Score + p3Score >= 5)) {
+      confidence = 'high';
+    } else if (p1.status === 'aligned' || (p1.status === 'partial' && p2Score + p3Score >= 5)) {
+      confidence = 'medium';
+    }
+
+    const confluences = [
+      `[P1] ${p1.badge}`,
+      `[P2] ${p2Label}`,
+      ...p3Items.map(item => `[P3] ${item}`)
+    ];
+
+    const dirLabel = entry.direction === 'long' ? 'Long' : 'Short';
+    const levelBroken = entry.direction === 'long'
+      ? `ORB High ($${entry.orbHigh.toFixed(2)})`
+      : `ORB Low ($${entry.orbLow.toFixed(2)})`;
+
+    const reason =
+      `[ORB] ${dirLabel}: Ruptura confirmada en 5m de ${levelBroken} + Ejecución 1m (${isRetest ? 'Retest' : 'Continuación'}). ` +
+      `Prioridad 1: ${p1.summary}. ` +
+      (p3Items.length > 0 ? `Confluencias P3: ${p3Items.join(' • ')}.` : 'Sin confluencias P3 adicionales.');
+
+    return {
+      strategy: 'ORB',
+      type: entry.direction,
+      entry: entry.entry,
+      sl: entry.sl,
+      tp: entry.tp,
+      rr: entry.rr.toFixed(2),
+      confidence,
+      rankScore,
+      priorityBreakdown: {
+        p1,
+        p2: { strategy: 'ORB', score: p2Score, label: p2Label },
+        p3: { score: p3Score, items: p3Items }
+      },
+      confluences,
+      reason,
+      time: entry.time,
+      timeframe: '1m (ORB)',
+      orbMeta: {
+        dayKey: session.dayKey,
+        orbHigh: session.orbHigh,
+        orbLow: session.orbLow,
+        breakout5mTime: entry.breakout5mTime,
+        triggerMode: entry.triggerMode
+      }
+    };
+  }
+
+  function analyze({ candles15m, candles5m, candles1m, htfAnalysis, smcContext, configOverride }) {
+    const config = configOverride ? { ...currentConfig, ...configOverride } : { ...currentConfig };
+
+    // Build Priority 1 Macro Context (1,000-candle 15m + HTF + Predominant Volume)
+    let primaryTrend = 'neutral';
+    let volumeBias = 'neutral';
+    let buyPercent = '50.0';
+    let sellPercent = '50.0';
+
+    if (typeof SMC !== 'undefined') {
+      const struct15m = (smcContext && smcContext.structure) ||
+        (candles15m && candles15m.length >= 30 ? SMC.analyzeStructure(candles15m) : null);
+      const vol15m = (smcContext && smcContext.volume) ||
+        (candles15m && candles15m.length >= 20 ? SMC.analyzeVolume(candles15m) : null);
+      const t4h = htfAnalysis && htfAnalysis['4h'] && htfAnalysis['4h'].structure ? htfAnalysis['4h'].structure.trend : 'neutral';
+      const t1d = htfAnalysis && htfAnalysis['1d'] && htfAnalysis['1d'].structure ? htfAnalysis['1d'].structure.trend : 'neutral';
+      const htfTrend = t4h === t1d ? t4h : t4h;
+      const gate = SMC.getDirectionalGate(candles15m || [], struct15m, htfTrend, vol15m, htfAnalysis);
+      primaryTrend = gate.primaryTrend;
+      volumeBias = gate.volumeBias;
+      if (vol15m && vol15m.pressure) {
+        buyPercent = vol15m.pressure.buyPercent;
+        sellPercent = vol15m.pressure.sellPercent;
+      }
+    }
+
+    const macroContext = { primaryTrend, volumeBias, buyPercent, sellPercent };
+    const patterns15m = (smcContext && smcContext.patterns) ||
+      ((typeof SMC !== 'undefined' && candles15m && candles15m.length >= 10)
+        ? SMC.detectPatterns(candles15m, smcContext && smcContext.structure)
+        : null);
+
+    const sessions = detectOpeningRanges15m(candles15m || [], config);
+
+    for (const session of sessions) {
+      detectBreakouts5m(session, candles5m || []);
+      detectEntries1m(session, candles1m || [], config, macroContext, smcContext);
+
+      for (const brk of session.breakouts5m) {
+        brk.p1 = evaluatePriority1Context(brk.direction, macroContext);
+      }
+      for (const ent of session.entries1m) {
+        ent.fullSignal = buildSignalFromEntry(ent, session, patterns15m, smcContext);
+      }
+    }
+
+    const activeSession = sessions.length > 0 ? sessions[sessions.length - 1] : null;
+
+    // Live actionable signals: recent 1m triggers within the last 30 minutes
+    const signals = [];
+    if (candles1m && candles1m.length > 0) {
+      const latest1mTime = candles1m[candles1m.length - 1].time;
+      const recentCutoff = latest1mTime - 30 * 60;
+
+      for (const session of sessions) {
+        for (const ent of session.entries1m) {
+          if (ent.time < recentCutoff) continue;
+          if (config.strictMacroFilter && ent.p1 && ent.p1.status === 'counter') {
+            continue;
+          }
+          if (ent.fullSignal) {
+            signals.push(ent.fullSignal);
+          }
+        }
+      }
+    }
+
+    signals.sort((a, b) => (b.rankScore || 0) - (a.rankScore || 0));
+
+    return {
+      config,
+      macroContext,
+      sessions,
+      activeSession,
+      signals
+    };
+  }
+
+  /**
+   * Maps any Unix timestamp (e.g. 15m open, 5m breakout, 1m entry) to the exact
+   * containing candle timestamp on the currently displayed chart series so Lightweight Charts
+   * renders bounded lines and markers cleanly across 1m, 5m, 15m, and 1h.
+   */
+  function snapTimeToCandles(targetTime, candles, maxGapSec = 3600) {
+    if (!candles || candles.length === 0) return null;
+    if (targetTime < candles[0].time - maxGapSec) return null;
+    if (targetTime <= candles[0].time) return candles[0].time;
+    const lastTime = candles[candles.length - 1].time;
+    if (targetTime >= lastTime) return lastTime;
+
+    // Binary search for largest candle.time <= targetTime
+    let lo = 0;
+    let hi = candles.length - 1;
+    let best = candles[0].time;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const t = candles[mid].time;
+      if (t === targetTime) return t;
+      if (t < targetTime) {
+        best = t;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return best;
+  }
+
+  return {
+    DEFAULT_CONFIG,
+    getConfig,
+    updateConfig,
+    analyze,
+    evaluatePriority1Context,
+    snapTimeToCandles
+  };
+})();
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { ORB };
+}

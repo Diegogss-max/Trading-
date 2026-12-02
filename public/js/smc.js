@@ -1617,10 +1617,27 @@ const SMC = (function () {
 
       const baseRank = signal.confidence === 'high' ? 3 : signal.confidence === 'medium' ? 2 : 1;
       const totalScore = baseRank + ictScore;
+      const sec = getSecondaryPatternConfluence(patterns, signal.type);
+      const p3Score = Math.min(4, sec.bonusScore);
+      const p2Score = Math.min(4, Math.max(2, totalScore - p3Score));
+      const p1 = {
+        status: 'aligned',
+        weight: 100,
+        badge: 'A FAVOR P1',
+        shortBadge: '✓ A FAVOR',
+        summary: `A FAVOR de Tendencia 1.000v (${signal.type === 'long' ? 'Alcista' : 'Bajista'}) + Volumen ${signal.type === 'long' ? 'Comprador' : 'Vendedor'}`
+      };
 
       ictSignals.push({
         ...signal,
+        strategy: 'SMC',
         ictScore,
+        rankScore: p1.weight + p2Score * 10 + p3Score,
+        priorityBreakdown: {
+          p1,
+          p2: { strategy: 'SMC', score: p2Score, label: `Estructura SMC/ICT (${ictKZ.killzone || 'Killzone'})` },
+          p3: { score: p3Score, items: [...sec.labels] }
+        },
         confluences: ictDetails,
         confidence: totalScore >= 5 ? 'high' : totalScore >= 3 ? 'medium' : 'low',
         midnightOpen,
@@ -1642,7 +1659,16 @@ const SMC = (function () {
         if (sl < currentPrice && tp > currentPrice && rr >= 1.0) {
           const sec = getSecondaryPatternConfluence(patterns, 'long');
           const details = ['Tendencia Alcista', 'Vol. Comprador', 'IFVG Bull Retest', `⏰ ${ictKZ.killzone}`, ...sec.labels];
+          const p3Score = Math.min(4, sec.bonusScore);
+          const p1 = {
+            status: 'aligned',
+            weight: 100,
+            badge: 'A FAVOR P1',
+            shortBadge: '✓ A FAVOR',
+            summary: 'A FAVOR de Tendencia 1.000v (Alcista) + Volumen Comprador'
+          };
           ictSignals.push({
+            strategy: 'SMC',
             type: 'long',
             entry: currentPrice,
             sl,
@@ -1651,6 +1677,12 @@ const SMC = (function () {
             confidence: sec.bonusScore > 0 ? 'high' : 'medium',
             time: candles[candles.length - 1].time,
             ictScore: 4 + sec.bonusScore,
+            rankScore: p1.weight + 40 + p3Score,
+            priorityBreakdown: {
+              p1,
+              p2: { strategy: 'SMC', score: 4, label: 'IFVG Bull Retest confirmado' },
+              p3: { score: p3Score, items: [...sec.labels] }
+            },
             hasIFVG: true,
             midnightOpen,
             dailyBias,
@@ -1667,7 +1699,16 @@ const SMC = (function () {
         if (sl > currentPrice && tp < currentPrice && rr >= 1.0) {
           const sec = getSecondaryPatternConfluence(patterns, 'short');
           const details = ['Tendencia Bajista', 'Vol. Vendedor', 'IFVG Bear Retest', `⏰ ${ictKZ.killzone}`, ...sec.labels];
+          const p3Score = Math.min(4, sec.bonusScore);
+          const p1 = {
+            status: 'aligned',
+            weight: 100,
+            badge: 'A FAVOR P1',
+            shortBadge: '✓ A FAVOR',
+            summary: 'A FAVOR de Tendencia 1.000v (Bajista) + Volumen Vendedor'
+          };
           ictSignals.push({
+            strategy: 'SMC',
             type: 'short',
             entry: currentPrice,
             sl,
@@ -1676,6 +1717,12 @@ const SMC = (function () {
             confidence: sec.bonusScore > 0 ? 'high' : 'medium',
             time: candles[candles.length - 1].time,
             ictScore: 4 + sec.bonusScore,
+            rankScore: p1.weight + 40 + p3Score,
+            priorityBreakdown: {
+              p1,
+              p2: { strategy: 'SMC', score: 4, label: 'IFVG Bear Retest confirmado' },
+              p3: { score: p3Score, items: [...sec.labels] }
+            },
             hasIFVG: true,
             midnightOpen,
             dailyBias,

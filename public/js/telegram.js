@@ -92,11 +92,15 @@
       : '🔵 BAJA (LOW)';
 
     const isLong = signal.type === 'long';
+    const stratLabel = signal.strategy === 'ORB' ? 'ORB (15m/5m/1m)' : 'SMC / ICT';
     const typeLabel = isLong ? 'LONG (Alcista)' : 'SHORT (Bajista)';
     const emoji = isLong ? '🚀' : '🔻';
     
-    // Encabezado que inicia de inmediato con la calidad para que se vea en el banner/notificación emergente
-    const headerTitle = `${confTag} ${emoji} <b>SEÑAL ${isLong ? 'LONG' : 'SHORT'} — BTC/USDT</b>`;
+    // Encabezado que inicia de inmediato con la calidad y estrategia para que se vea en el banner
+    const headerTitle = `${confTag} ${emoji} <b>[${stratLabel}] SEÑAL ${isLong ? 'LONG' : 'SHORT'} — BTC/USDT</b>`;
+    const p1Line = signal.priorityBreakdown && signal.priorityBreakdown.p1
+      ? `\n🛡️ <b>Prioridad 1 (Macro):</b> ${signal.priorityBreakdown.p1.summary}`
+      : '';
     const kzLabel = signal.confluences && signal.confluences.find(c => c.includes('KZ')) ? `\n⏰ <b>Killzone:</b> ${signal.confluences.find(c => c.includes('KZ'))}` : '';
     const confluences = signal.confluences && signal.confluences.length
       ? `\n📋 <b>Confluencias:</b> ${signal.confluences.join(' · ')}`
@@ -105,6 +109,7 @@
     return (
       `${headerTitle}\n` +
       `━━━━━━━━━━━━━━━━━━\n` +
+      `⚙️ <b>Estrategia:</b> ${stratLabel}\n` +
       `🔥 <b>Calidad:</b> ${confDesc}\n` +
       `📈 <b>Tipo:</b> ${typeLabel}\n` +
       `💰 <b>Precio actual:</b> $${fp(btcPrice)}\n` +
@@ -112,6 +117,7 @@
       `🛑 <b>Stop Loss:</b> $${fp(signal.sl)}\n` +
       `✅ <b>Take Profit:</b> $${fp(signal.tp)}\n` +
       `⚖️ <b>R:R:</b> 1:${signal.rr}` +
+      p1Line +
       kzLabel +
       confluences +
       `\n\n📝 ${signal.reason || ''}\n` +
@@ -147,8 +153,8 @@
         // Normalize confidence string to uppercase (handles 'high', 'HIGH', etc.)
         const confUpper = String(signal.confidence || '').toUpperCase();
 
-        // Build a unique ID for this signal to avoid duplicates
-        const sigId = `${signal.type}_${Math.round(signal.entry)}_${confUpper}_${Math.round((signal.time || Date.now() / 1000) / 300)}`;
+        // Build a unique ID for this signal (including strategy) to avoid duplicates
+        const sigId = `${signal.strategy || 'SMC'}_${signal.type}_${Math.round(signal.entry)}_${confUpper}_${Math.round((signal.time || Date.now() / 1000) / 300)}`;
         if (alreadySent(sigId)) continue;
 
         const isHigh = confUpper === 'HIGH';

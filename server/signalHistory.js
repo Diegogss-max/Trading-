@@ -46,8 +46,10 @@ class SignalHistory {
   }
 
   addSignal(signal) {
-    // Check for duplicates (same type, similar entry within 1 minute)
+    // Check for duplicates (same strategy, same type, similar entry within 1 minute)
+    const sigStrategy = signal.strategy || 'SMC';
     const isDuplicate = this.signals.some(s =>
+      (s.strategy || 'SMC') === sigStrategy &&
       s.type === signal.type &&
       s.timeframe === signal.timeframe &&
       Math.abs(s.entry - signal.entry) < signal.entry * 0.0005 &&
@@ -60,6 +62,7 @@ class SignalHistory {
       id: this.generateId(),
       timestamp: Date.now(),
       dateTime: new Date().toISOString(),
+      strategy: sigStrategy,
       type: signal.type,
       timeframe: signal.timeframe,
       entry: signal.entry,
@@ -67,6 +70,8 @@ class SignalHistory {
       tp: signal.tp,
       rr: signal.rr,
       confidence: signal.confidence,
+      rankScore: signal.rankScore || 0,
+      priorityBreakdown: signal.priorityBreakdown || null,
       reason: signal.reason,
       riskManagement: {
         riskRewardRatio: `1:${signal.rr}`,

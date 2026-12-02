@@ -8,11 +8,25 @@
   let candleData = {};
   let htfAnalysis = {};
   let binanceWs = null;
-  let drawnObjects = { obs: [], fvgs: [], liquidity: [], pd: [], bos: [], choch: [], kz: [], myTrades: [] };
+  let drawnObjects = { obs: [], fvgs: [], liquidity: [], pd: [], bos: [], choch: [], kz: [], orbRanges: [], orbSignals: [], myTrades: [] };
   let markers = [];
   let lastSignalTime = 0;
-  let activeToggles = { bos: true, choch: true, ob: true, fvg: true, liq: true, kz: true };
+  let lastOrbSignalTime = 0;
+  let activeToggles = {
+    bos: true,
+    choch: true,
+    ob: true,
+    fvg: true,
+    liq: true,
+    kz: true,
+    orbRange: true,
+    orbEvents: true,
+    engineSmc: true,
+    engineOrb: true
+  };
   let activeSignalFilter = 'all';
+  let activeStrategyFilter = 'all';
+  let _latestOrbResult = null;
   let pendingEntrySignal = null;
   let pendingCloseTradeId = null;
   let tvWidget = null;
@@ -439,10 +453,16 @@
         }
       }
 
-      // Run 15m analysis for signal generation on bar close or throttled interval
-      if (tf !== currentTimeframe && tf === '15m' && shouldRunAnalysis) {
-        _lastIntrabarAnalysis['15m'] = nowMs;
-        runAnalysis('15m');
+      // Background signal checks without clobbering active chart visuals:
+      // 15m SMC signals + 15m/5m/1m ORB multi-timeframe pipeline
+      if (tf !== currentTimeframe && (tf === '15m' || tf === '5m' || tf === '1m') && (candle.closed || isNewBar)) {
+        _lastIntrabarAnalysis[tf] = nowMs;
+        if (tf === '15m') {
+          runAnalysis('15m', { backgroundOnly: true });
+        } else {
+          // Refresh ORB multi-timeframe state and redraw ORB layer on active chart if visible
+          runAnalysis(currentTimeframe);
+        }
       }
 
       if (SignalTracker.updateWithPrice(candle.close) || candle.closed || isNewBar) {
@@ -471,64 +491,105 @@
     if (pollingInterval) return;
     updateWsStatus('polling');
     console.log('Starting polling fallback');
+    let pollTick = 0;
     pollingInterval = setInterval(async () => {
       try {
-        const resp = await fetch(`https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${currentTimeframe}&limit=2`);
-        const data = await resp.json();
-        if (!data || data.length === 0) return;
-
-        const nowMs = Date.now();
-        if (data.length >= 2) {
-          const prevRaw = data[data.length - 2];
-          const prevCandle = {
-            time: Math.floor(prevRaw[0] / 1000),
-            open: +prevRaw[1],
-            high: +prevRaw[2],
-            low: +prevRaw[3],
-            close: +prevRaw[4],
-            volume: +prevRaw[5],
-            closed: Number(prevRaw[6]) <= nowMs
-          };
-          const candlesArr = candleData[currentTimeframe];
-          if (candlesArr && candlesArr.length > 0) {
-            const matchIdx = candlesArr.findIndex(c => c.time === prevCandle.time);
-            if (matchIdx !== -1) candlesArr[matchIdx] = prevCandle;
+        pollTick++;
+        // Keep currentTimeframe + ORB MTF (15m, 5m, 1m) fresh during polling fallback
+        const tfsToFetch = [currentTimeframe];
+        if (pollTick % 2 === 0) {
+          for (const orbTf of ['15m', '5m', '1m']) {
+            if (!tfsToFetch.includes(orbTf)) tfsToFetch.push(orbTf);
           }
         }
 
-        const latest = data[data.length - 1];
-        const candle = {
-          time: Math.floor(latest[0] / 1000),
-          open: +latest[1],
-          high: +latest[2],
-          low: +latest[3],
-          close: +latest[4],
-          volume: +latest[5],
-          closed: Number(latest[6]) <= nowMs
-        };
+        const nowMs = Date.now();
+        for (const fetchTf of tfsToFetch) {
+          const resp = await fetch(`https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${fetchTf}&limit=2`);
+          const data = await resp.json();
+          if (!data || data.length === 0) continue;
 
-        const candles = candleData[currentTimeframe];
-        if (!candles) return;
+          const candlesArr = candleData[fetchTf];
+          if (!candlesArr) continue;
 
-        if (candles.length > 0 && candles[candles.length - 1].time === candle.time) {
-          candles[candles.length - 1] = candle;
-        } else {
-          if (candles.length > 0) candles[candles.length - 1].closed = true;
-          candles.push(candle);
-          if (candles.length > MAX_CANDLES) candles.shift();
+          if (data.length >= 2) {
+            const prevRaw = data[data.length - 2];
+            const prevCandle = {
+              time: Math.floor(prevRaw[0] / 1000),
+              open: +prevRaw[1],
+              high: +prevRaw[2],
+              low: +prevRaw[3],
+              close: +prevRaw[4],
+              volume: +prevRaw[5],
+              closed: Number(prevRaw[6]) <= nowMs
+            };
+            const matchIdx = candlesArr.findIndex(c => c.time === prevCandle.time);
+            if (matchIdx !== -1) candlesArr[matchIdx] = prevCandle;
+          }
+
+          const latest = data[data.length - 1];
+          const c = {
+            time: Math.floor(latest[0] / 1000),
+            open: +latest[1],
+            high: +latest[2],
+            low: +latest[3],
+            close: +latest[4],
+            volume: +latest[5],
+            closed: Number(latest[6]) <= nowMs
+          };
+
+          if (candlesArr.length > 0 && candlesArr[candlesArr.length - 1].time === c.time) {
+            candlesArr[candlesArr.length - 1] = c;
+          } else {
+            if (candlesArr.length > 0) candlesArr[candlesArr.length - 1].closed = true;
+            candlesArr.push(c);
+            if (candlesArr.length > MAX_CANDLES) candlesArr.shift();
+          }
+
+          if (fetchTf === currentTimeframe) {
+            candleSeries.update(c);
+            updatePriceDisplay(c);
+            SignalTracker.updateWithPrice(c.close);
+          }
         }
 
-        candleSeries.update(candle);
-        updatePriceDisplay(candle);
         runAnalysis(currentTimeframe);
-        SignalTracker.updateWithPrice(candle.close);
         renderTracker();
         renderMyTrades();
       } catch (e) { /* ignore */ }
     }, 3000);
   }
 
-  function runAnalysis(tf) {
+  function build15mSMCContext(tf, currentCtx) {
+    if (tf === '15m') return currentCtx;
+    const c15 = candleData['15m'];
+    if (!c15 || c15.length < 50) return null;
+    const st = SMC.analyzeStructure(c15);
+    return {
+      structure: st,
+      obs: SMC.detectOrderBlocks(c15, st),
+      fvgs: SMC.detectFVG(c15),
+      liquidity: SMC.detectLiquidity(c15, st),
+      pd: SMC.calculatePremiumDiscount(c15, st),
+      volume: SMC.analyzeVolume(c15),
+      patterns: SMC.detectPatterns(c15, st)
+    };
+  }
+
+  function dispatchAlertBatch(batchSignals, currentBtcPrice) {
+    if (!batchSignals || batchSignals.length === 0) return;
+    renderTracker();
+    const bestConf = batchSignals.reduce((best, s) => {
+      const rank = { high: 2, medium: 1, low: 0 };
+      const c = (s.confidence || '').toLowerCase();
+      return (rank[c] ?? -1) > (rank[best] ?? -1) ? c : best;
+    }, 'low');
+    playSignalSound(bestConf);
+    if (window.TelegramNotifier) window.TelegramNotifier.notifySignals(batchSignals, currentBtcPrice);
+  }
+
+  function runAnalysis(tf, opts = {}) {
+    const { backgroundOnly = false } = opts;
     const candles = candleData[tf];
     if (!candles || candles.length < 50) return;
 
@@ -559,17 +620,18 @@
       patterns
     );
 
-    // Show status message when no tracked signals are active
-    if (SignalTracker.getActive().length === 0) {
-      const sc = document.getElementById('signalsList');
-      if (sc) {
-        if (signals.outsideKZ) {
-          sc.innerHTML = `<div class="no-signals" style="color:#d29922">⏰ ${signals.killzoneStatus}<br><small style="color:#484f58">${signals.nextKZ || ''}</small></div>`;
-        } else if (signals.filterBlocked && signals.filterReason) {
-          sc.innerHTML = `<div class="no-signals" style="color:#8b949e">🛡️ ${signals.filterReason}</div>`;
-        }
-      }
-    }
+    // Run independent ORB Multi-Timeframe Engine (15m -> 5m -> 1m)
+    const smc15mCtx = build15mSMCContext(tf, { structure, obs, fvgs, liquidity, pd, volume, patterns });
+    const orbResult = (typeof ORB !== 'undefined')
+      ? ORB.analyze({
+          candles15m: candleData['15m'] || [],
+          candles5m: candleData['5m'] || [],
+          candles1m: candleData['1m'] || [],
+          htfAnalysis,
+          smcContext: smc15mCtx
+        })
+      : null;
+    _latestOrbResult = orbResult;
 
     const refinedSignals = [];
     for (const signal of (signals.signals || [])) {
@@ -582,49 +644,83 @@
         refined = SMC.refineEntry(signal, candleData['1m']);
       }
 
-      if (refined) {
-        refinedSignals.push({
-          ...signal,
-          refined: refined,
-          hasRefinedEntry: true
-        });
-      } else {
-        refinedSignals.push({ ...signal, hasRefinedEntry: false });
+      const enriched = refined
+        ? { ...signal, refined, hasRefinedEntry: true }
+        : { ...signal, hasRefinedEntry: false };
+
+      // Cross-strategy Priority 3 synergy: if ORB 5m confirmed breakout agrees with SMC direction
+      if (orbResult && orbResult.activeSession) {
+        const alignedOrbBrk = orbResult.activeSession.breakouts5m.find(
+          b => !b.invalidated && b.direction === enriched.type
+        );
+        if (alignedOrbBrk) {
+          enriched.confluences = [...(enriched.confluences || []), 'ORB: Ruptura 5m a favor'];
+          enriched.rankScore = (enriched.rankScore || 120) + 2;
+          if (enriched.priorityBreakdown && enriched.priorityBreakdown.p3) {
+            enriched.priorityBreakdown.p3.items.push('Sinergia ORB 5m a favor');
+            enriched.priorityBreakdown.p3.score = Math.min(4, enriched.priorityBreakdown.p3.score + 2);
+          }
+        }
       }
+
+      refinedSignals.push(enriched);
     }
 
-    // Track new signals
     const now = Date.now();
-    if (refinedSignals.length > 0 && now - lastSignalTime > 30000) {
+    const currentBtcPrice = candles.length > 0 ? candles[candles.length - 1].close : 0;
+
+    // 1. Track new SMC / ICT signals (only when SMC engine toggle is active)
+    if (activeToggles.engineSmc && refinedSignals.length > 0 && now - lastSignalTime > 30000) {
+      const newlyAddedSmc = [];
       for (const s of refinedSignals) {
-        SignalTracker.addSignal({ ...s, timeframe: tf });
+        const added = SignalTracker.addSignal({ ...s, strategy: 'SMC', timeframe: tf });
+        if (added) newlyAddedSmc.push(added);
       }
-      lastSignalTime = now;
-      renderTracker();
-      // 💰 Sound alert — tone depends on best confluence level in batch
-      const bestConf = refinedSignals.reduce((best, s) => {
-        const rank = { high: 2, medium: 1, low: 0 };
-        const c = (s.confidence || '').toLowerCase();
-        return (rank[c] ?? -1) > (rank[best] ?? -1) ? c : best;
-      }, 'low');
-      playSignalSound(bestConf);
-      // 📨 Telegram notification
-      const currentBtcPrice = candles.length > 0 ? candles[candles.length - 1].close : 0;
-      if (window.TelegramNotifier) window.TelegramNotifier.notifySignals(refinedSignals, currentBtcPrice);
+      if (newlyAddedSmc.length > 0) {
+        lastSignalTime = now;
+        dispatchAlertBatch(newlyAddedSmc, currentBtcPrice);
+      }
     }
 
-    drawAnalysis(structure, obs, fvgs, liquidity, pd, refinedSignals);
-    updatePanel(structure, obs, fvgs, liquidity, pd, refinedSignals, volume, session, htfTrend, signals);
+    // 2. Track new ORB signals independently (only when ORB engine toggle is active)
+    if (activeToggles.engineOrb && orbResult && orbResult.signals && orbResult.signals.length > 0 && now - lastOrbSignalTime > 15000) {
+      const newlyAddedOrb = [];
+      for (const orbSig of orbResult.signals) {
+        const added = SignalTracker.addSignal({ ...orbSig, strategy: 'ORB' });
+        if (added) newlyAddedOrb.push(added);
+      }
+      if (newlyAddedOrb.length > 0) {
+        lastOrbSignalTime = now;
+        dispatchAlertBatch(newlyAddedOrb, currentBtcPrice);
+      }
+    }
+
+    if (backgroundOnly) return;
+
+    // Show status message when no tracked signals are active
+    if (SignalTracker.getActive().length === 0) {
+      const sc = document.getElementById('signalsList');
+      if (sc) {
+        if (signals.outsideKZ && !activeToggles.engineOrb) {
+          sc.innerHTML = `<div class="no-signals" style="color:#d29922">⏰ ${signals.killzoneStatus}<br><small style="color:#484f58">${signals.nextKZ || ''}</small></div>`;
+        } else if (signals.filterBlocked && signals.filterReason) {
+          sc.innerHTML = `<div class="no-signals" style="color:#8b949e">🛡️ ${signals.filterReason}</div>`;
+        }
+      }
+    }
+
+    drawAnalysis(structure, obs, fvgs, liquidity, pd, refinedSignals, orbResult);
+    updatePanel(structure, obs, fvgs, liquidity, pd, refinedSignals, volume, session, htfTrend, signals, orbResult);
   }
 
-  function drawBoundedLine(startTime, endTime, price, color, width, style, title = '') {
-    if (!chart) return null;
+  function drawBoundedLine(startTime, endTime, price, color, width, style, title = '', lastValueVisible = true) {
+    if (!chart || !startTime || !endTime || endTime <= startTime) return null;
     const series = chart.addLineSeries({
       color: color,
       lineWidth: width,
       lineStyle: style,
       priceLineVisible: false,
-      lastValueVisible: true,
+      lastValueVisible: lastValueVisible,
       crosshairMarkerVisible: false,
       title: title
     });
@@ -635,8 +731,9 @@
     return series;
   }
 
-  function drawAnalysis(structure, obs, fvgs, liquidity, pd, signals) {
-    markers = [];
+  function drawAnalysis(structure, obs, fvgs, liquidity, pd, signals, orbResult) {
+    const smcMarkers = [];
+    const orbMarkers = [];
     clearDrawnObjects();
 
     const candles = candleData[currentTimeframe];
@@ -650,7 +747,7 @@
         const endTime = candles[endIdx].time;
         const line = drawBoundedLine(b.time, endTime, b.price, '#42a5f5', 2, 2, 'BOS');
         if (line) drawnObjects.bos.push(line);
-        markers.push({ time: b.time, position: b.type.includes('bullish') ? 'belowBar' : 'aboveBar', color: '#42a5f5', shape: b.type.includes('bullish') ? 'arrowUp' : 'arrowDown', text: 'BOS' });
+        smcMarkers.push({ time: b.time, position: b.type.includes('bullish') ? 'belowBar' : 'aboveBar', color: '#42a5f5', shape: b.type.includes('bullish') ? 'arrowUp' : 'arrowDown', text: 'BOS' });
       }
     }
 
@@ -662,7 +759,7 @@
         const endTime = candles[endIdx].time;
         const line = drawBoundedLine(c.time, endTime, c.price, '#ffa726', 2, 2, 'CHoCH');
         if (line) drawnObjects.choch.push(line);
-        markers.push({ time: c.time, position: c.type.includes('bullish') ? 'belowBar' : 'aboveBar', color: '#ffa726', shape: c.type.includes('bullish') ? 'arrowUp' : 'arrowDown', text: 'CHoCH' });
+        smcMarkers.push({ time: c.time, position: c.type.includes('bullish') ? 'belowBar' : 'aboveBar', color: '#ffa726', shape: c.type.includes('bullish') ? 'arrowUp' : 'arrowDown', text: 'CHoCH' });
       }
     }
 
@@ -670,9 +767,9 @@
     if (activeToggles.ob) {
       for (const ob of obs.slice(-5)) {
         const isBull = ob.type === 'ob_bullish';
-        const color = isBull ? '#00e676' : '#ff1744'; // Bright green / bright red
+        const color = isBull ? '#00e676' : '#ff1744';
         const topLine = drawBoundedLine(ob.startTime, lastCandleTime, ob.top, color, 3, 0, isBull ? 'OB Bull' : 'OB Bear');
-        const bottomLine = drawBoundedLine(ob.startTime, lastCandleTime, ob.bottom, color, 3, 0);
+        const bottomLine = drawBoundedLine(ob.startTime, lastCandleTime, ob.bottom, color, 3, 0, '', false);
         if (topLine) drawnObjects.obs.push(topLine);
         if (bottomLine) drawnObjects.obs.push(bottomLine);
       }
@@ -682,10 +779,10 @@
     if (activeToggles.fvg) {
       for (const fvg of fvgs.slice(-5)) {
         const isBull = fvg.type === 'fvg_bullish';
-        const color = isBull ? '#ce93d8' : '#ffb74d'; // Light purple / light orange
+        const color = isBull ? '#ce93d8' : '#ffb74d';
         const start = fvg.endTime || fvg.startTime;
         const topLine = drawBoundedLine(start, lastCandleTime, fvg.top, color, 2, 2, isBull ? 'FVG Bull' : 'FVG Bear');
-        const bottomLine = drawBoundedLine(start, lastCandleTime, fvg.bottom, color, 2, 2);
+        const bottomLine = drawBoundedLine(start, lastCandleTime, fvg.bottom, color, 2, 2, '', false);
         if (topLine) drawnObjects.fvgs.push(topLine);
         if (bottomLine) drawnObjects.fvgs.push(bottomLine);
       }
@@ -700,7 +797,7 @@
       }
     }
 
-    // KILLZONES - Shaded background areas for intraday timeframes (capped for 60fps smoothness on 1,000 candles)
+    // KILLZONES - Shaded background areas for intraday timeframes
     if (activeToggles.kz && currentTimeframe !== '4h' && currentTimeframe !== '1d') {
       const KZ_DEFS = [
         { startUTC: 0,  endUTC: 6,  label: 'Asian KZ',     color: 'rgba(0,188,212,0.06)',  borderColor: 'rgba(0,188,212,0.35)',  markerColor: '#00bcd4' },
@@ -772,7 +869,7 @@
         ]);
         drawnObjects.kz.push(kzSeriesBot);
 
-        markers.push({
+        smcMarkers.push({
           time: w.startTime,
           position: 'aboveBar',
           color: w.markerColor,
@@ -782,21 +879,128 @@
       }
     }
 
-    // PREMIUM / DISCOUNT - Subtle zone markers (global reference, keep full-screen)
+    // PREMIUM / DISCOUNT - Subtle zone markers
     if (pd) {
       drawnObjects.pd.push(candleSeries.createPriceLine({ price: pd.equilibrium, color: '#90a4ae', lineWidth: 2, lineStyle: 4, axisLabelVisible: true, title: '═══ EQUILIBRIO ═══' }));
       drawnObjects.pd.push(candleSeries.createPriceLine({ price: pd.rangeHigh, color: '#ef5350', lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: '▲ PREMIUM' }));
       drawnObjects.pd.push(candleSeries.createPriceLine({ price: pd.rangeLow, color: '#26a69a', lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: '▼ DISCOUNT' }));
     }
 
-    // SIGNALS - Entry, SL, TP clearly marked
-    for (const s of signals.slice(-3)) {
-      markers.push({ time: s.time, position: s.type === 'long' ? 'belowBar' : 'aboveBar', color: s.type === 'long' ? '#00e676' : '#ff1744', shape: s.type === 'long' ? 'arrowUp' : 'arrowDown', text: s.type === 'long' ? '▲ LONG' : '▼ SHORT' });
-      if (s.sl) drawnObjects.obs.push(candleSeries.createPriceLine({ price: s.sl, color: '#ff1744', lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: '✗ SL' }));
-      if (s.tp) drawnObjects.obs.push(candleSeries.createPriceLine({ price: s.tp, color: '#00e676', lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: '✓ TP' }));
+    // SMC SIGNALS - Entry, SL, TP (only if SMC engine visual signals present)
+    if (activeToggles.engineSmc) {
+      for (const s of signals.slice(-3)) {
+        smcMarkers.push({
+          time: s.time,
+          position: s.type === 'long' ? 'belowBar' : 'aboveBar',
+          color: s.type === 'long' ? '#00e676' : '#ff1744',
+          shape: s.type === 'long' ? 'arrowUp' : 'arrowDown',
+          text: s.type === 'long' ? '▲ SMC LONG' : '▼ SMC SHORT'
+        });
+        if (s.sl) drawnObjects.obs.push(candleSeries.createPriceLine({ price: s.sl, color: '#ff1744', lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: '✗ SMC SL' }));
+        if (s.tp) drawnObjects.obs.push(candleSeries.createPriceLine({ price: s.tp, color: '#00e676', lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: '✓ SMC TP' }));
+      }
     }
 
-    markers.sort((a, b) => a.time - b.time);
+    // =========================================================================
+    // ORB VISUAL DETECTION LAYER (Decoupled from SMC/ICT & Signal Filters)
+    // Drawn on intraday/1h timeframes (1m, 5m, 15m, 1h) without clutter
+    // =========================================================================
+    if (orbResult && orbResult.sessions && orbResult.sessions.length > 0 && currentTimeframe !== '4h' && currentTimeframe !== '1d') {
+      const maxDays = currentTimeframe === '1m' ? 2 : currentTimeframe === '5m' ? 4 : 7;
+      const visibleSessions = orbResult.sessions.slice(-maxDays);
+
+      visibleSessions.forEach((sess, idx) => {
+        const isLatestDay = idx === visibleSessions.length - 1;
+        const startSnap = ORB.snapTimeToCandles(sess.openTime, candles, 3600);
+        const rawEnd = Math.min(sess.visualEndTime, lastCandleTime);
+        const endSnap = ORB.snapTimeToCandles(rawEnd, candles, 3600);
+
+        if (!startSnap) return;
+
+        // 1. ORB High & ORB Low Range Lines
+        if (activeToggles.orbRange) {
+          if (endSnap && endSnap > startSnap) {
+            const highTitle = isLatestDay ? `ORB High (${sess.shortDate})` : '';
+            const lowTitle = isLatestDay ? `ORB Low (${sess.shortDate})` : '';
+            const lineStyle = isLatestDay ? 0 : 2; // Solid for active day, dashed for historical days
+            const lineWidth = isLatestDay ? 2 : 1;
+
+            const hLine = drawBoundedLine(startSnap, endSnap, sess.orbHigh, '#00e5ff', lineWidth, lineStyle, highTitle, isLatestDay);
+            const lLine = drawBoundedLine(startSnap, endSnap, sess.orbLow, '#ff4081', lineWidth, lineStyle, lowTitle, isLatestDay);
+            if (hLine) drawnObjects.orbRanges.push(hLine);
+            if (lLine) drawnObjects.orbRanges.push(lLine);
+
+            if (isLatestDay) {
+              const midLine = drawBoundedLine(startSnap, endSnap, sess.orbMid, 'rgba(0, 229, 255, 0.35)', 1, 3, 'ORB 50%', false);
+              if (midLine) drawnObjects.orbRanges.push(midLine);
+            }
+          } else if (isLatestDay) {
+            // Opening 15m bar just started and is currently the very last bar on the chart
+            drawnObjects.orbRanges.push(candleSeries.createPriceLine({
+              price: sess.orbHigh, color: '#00e5ff', lineWidth: 2, lineStyle: 2, axisLabelVisible: true, title: '⏳ ORB High (15m)'
+            }));
+            drawnObjects.orbRanges.push(candleSeries.createPriceLine({
+              price: sess.orbLow, color: '#ff4081', lineWidth: 2, lineStyle: 2, axisLabelVisible: true, title: '⏳ ORB Low (15m)'
+            }));
+          }
+
+          // Compact opening bell marker on the last 3 sessions
+          if (idx >= visibleSessions.length - 3) {
+            orbMarkers.push({
+              time: startSnap,
+              position: 'aboveBar',
+              color: '#00e5ff',
+              shape: 'square',
+              text: `🌅 ORB ${sess.shortDate}`
+            });
+          }
+        }
+
+        // 2. ORB 5m Confirmed Breakouts & 1m Execution Entries (Always visible for manual trader evaluation!)
+        if (activeToggles.orbEvents) {
+          for (const brk of sess.breakouts5m) {
+            const brkSnap = ORB.snapTimeToCandles(brk.time, candles, 3600);
+            if (!brkSnap) continue;
+            const isLong = brk.direction === 'long';
+            const p1Badge = brk.p1 ? brk.p1.shortBadge : '';
+            orbMarkers.push({
+              time: brkSnap,
+              position: isLong ? 'belowBar' : 'aboveBar',
+              color: brk.invalidated ? '#ffd740' : (isLong ? '#00e5ff' : '#ff4081'),
+              shape: 'circle',
+              text: brk.invalidated
+                ? `✖ ORB 5m Fake`
+                : `⚡ ORB 5m ${isLong ? '↑' : '↓'} ${p1Badge}`
+            });
+          }
+
+          for (const ent of sess.entries1m) {
+            const entSnap = ORB.snapTimeToCandles(ent.time, candles, 3600);
+            if (!entSnap) continue;
+            const isLong = ent.direction === 'long';
+            const p1Badge = ent.p1 ? ent.p1.shortBadge : '';
+            orbMarkers.push({
+              time: entSnap,
+              position: isLong ? 'belowBar' : 'aboveBar',
+              color: isLong ? '#18ffff' : '#ff80ab',
+              shape: isLong ? 'arrowUp' : 'arrowDown',
+              text: `🎯 ORB 1m ${isLong ? 'LONG' : 'SHORT'} [${p1Badge}]`
+            });
+
+            if (isLatestDay) {
+              drawnObjects.orbSignals.push(candleSeries.createPriceLine({
+                price: ent.tp, color: '#00e5ff', lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: '✓ ORB TP'
+              }));
+              drawnObjects.orbSignals.push(candleSeries.createPriceLine({
+                price: ent.sl, color: '#ff4081', lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: '✗ ORB SL'
+              }));
+            }
+          }
+        }
+      });
+    }
+
+    markers = [...smcMarkers, ...orbMarkers].sort((a, b) => a.time - b.time);
     candleSeries.setMarkers(markers.length > 0 ? markers : []);
   }
 
@@ -804,7 +1008,6 @@
     for (const lines of Object.values(drawnObjects)) {
       for (const l of lines) {
         try {
-          // Check if it's a Lightweight Charts Series or a PriceLine
           if (l && typeof l.setData === 'function') {
             chart.removeSeries(l);
           } else {
@@ -821,10 +1024,105 @@
         }
       }
     }
-    drawnObjects = { obs: [], fvgs: [], liquidity: [], pd: [], bos: [], choch: [], kz: [], myTrades: [] };
+    drawnObjects = { obs: [], fvgs: [], liquidity: [], pd: [], bos: [], choch: [], kz: [], orbRanges: [], orbSignals: [], myTrades: [] };
   }
 
-  function updatePanel(structure, obs, fvgs, liquidity, pd, signals, volume, session, htfTrend, ictData) {
+  function updateORBPanel(orbResult) {
+    const card = document.getElementById('orbStatusCard');
+    if (!card) return;
+
+    if (!orbResult || !orbResult.activeSession) {
+      card.innerHTML = '<div class="no-signals" style="padding:6px 0;">Esperando vela de apertura de 15m (09:30 NY)...</div>';
+      return;
+    }
+
+    const sess = orbResult.activeSession;
+    const macro = orbResult.macroContext || {};
+    const activeBrk = [...sess.breakouts5m].reverse().find(b => !b.invalidated) || sess.breakouts5m[sess.breakouts5m.length - 1] || null;
+    const activeEnt = sess.entries1m.length > 0 ? sess.entries1m[sess.entries1m.length - 1] : null;
+
+    // Step 1 status (15m)
+    const step1Html = sess.isRangeClosed
+      ? `<span class="orb-step-status" style="color:#00e676;">✓ Cerrado (${sess.orbSizePct}%)</span>`
+      : `<span class="orb-step-status" style="color:#ffd700;">⏳ En formación</span>`;
+
+    // Step 2 status (5m)
+    let step2Html = `<span class="orb-step-status" style="color:#8b949e;">⏳ Dentro del rango</span>`;
+    if (activeBrk && !activeBrk.invalidated) {
+      const dirTxt = activeBrk.direction === 'long' ? '↑ Sobre ORB H' : '↓ Bajo ORB L';
+      const col = activeBrk.direction === 'long' ? '#00e5ff' : '#ff4081';
+      step2Html = `<span class="orb-step-status" style="color:${col};">✓ ${dirTxt} (${fp(activeBrk.closePrice)})</span>`;
+    } else if (activeBrk && activeBrk.invalidated) {
+      step2Html = `<span class="orb-step-status" style="color:#ffd740;">✖ Fakeout invalidado</span>`;
+    } else if (sess.unconfirmedTouches && sess.unconfirmedTouches.length > 0) {
+      const lastTouch = sess.unconfirmedTouches[sess.unconfirmedTouches.length - 1];
+      step2Html = `<span class="orb-step-status" style="color:#d29922;">⚠ Toque sin cierre (${lastTouch.direction === 'long' ? 'ORB H' : 'ORB L'})</span>`;
+    }
+
+    // Step 3 status (1m)
+    let step3Html = `<span class="orb-step-status" style="color:#8b949e;">⏳ Esperando 5m/1m</span>`;
+    if (activeEnt) {
+      const modeTxt = activeEnt.triggerMode === 'retest_1m' ? 'Retest' : 'Cont.';
+      const col = activeEnt.direction === 'long' ? '#00e676' : '#ff7b72';
+      step3Html = `<span class="orb-step-status" style="color:${col};">🎯 ${activeEnt.direction.toUpperCase()} ${modeTxt} (${fp(activeEnt.entry)})</span>`;
+    } else if (activeBrk && !activeBrk.invalidated) {
+      step3Html = `<span class="orb-step-status" style="color:#58a6ff;">🔎 Buscando gatillo 1m...</span>`;
+    }
+
+    // Priority 1 Context Banner
+    let p1Class = 'partial';
+    let p1Text = '';
+    if (activeBrk) {
+      const p1 = activeBrk.p1 || ORB.evaluatePriority1Context(activeBrk.direction, macro);
+      p1Class = p1.status;
+      p1Text = `<b>Prioridad 1:</b> Ruptura ${activeBrk.direction === 'long' ? 'Alcista' : 'Bajista'} <b>${p1.summary}</b>`;
+    } else {
+      const longP1 = ORB.evaluatePriority1Context('long', macro);
+      const shortP1 = ORB.evaluatePriority1Context('short', macro);
+      if (longP1.status === 'aligned') {
+        p1Class = 'aligned';
+        p1Text = `<b>Prioridad 1 (1.000v + Vol):</b> Flujo Alcista — Ruptura sobre ORB High irá <b>A FAVOR</b>; bajo ORB Low irá <b>EN CONTRA</b>.`;
+      } else if (shortP1.status === 'aligned') {
+        p1Class = 'aligned';
+        p1Text = `<b>Prioridad 1 (1.000v + Vol):</b> Flujo Bajista — Ruptura bajo ORB Low irá <b>A FAVOR</b>; sobre ORB High irá <b>EN CONTRA</b>.`;
+      } else {
+        p1Class = 'partial';
+        p1Text = `<b>Prioridad 1 (1.000v + Vol):</b> Contexto mixto (${macro.primaryTrend || 'neutral'} / vol. ${macro.volumeBias || 'neutral'}).`;
+      }
+    }
+
+    card.innerHTML = `
+      <div class="orb-header-row">
+        <span class="orb-date-badge">${sess.dayKey} ${sess.isWeekend ? '· 24/7' : '· NY'}</span>
+        <span style="color:var(--text-muted);font-size:10px;">${sess.nyLabel} · ${sess.clLabel}</span>
+      </div>
+      <div class="orb-levels-grid">
+        <div class="orb-level-box">
+          <span class="orb-level-label">ORB High</span>
+          <span class="orb-level-val" style="color:#00e5ff;">$${fp(sess.orbHigh)}</span>
+        </div>
+        <div class="orb-level-box">
+          <span class="orb-level-label">ORB Low</span>
+          <span class="orb-level-val" style="color:#ff4081;">$${fp(sess.orbLow)}</span>
+        </div>
+        <div class="orb-level-box">
+          <span class="orb-level-label">Amplitud</span>
+          <span class="orb-level-val" style="color:#e6edf3;">$${fp(sess.orbSize)}</span>
+        </div>
+      </div>
+      <div class="orb-steps-list">
+        <div class="orb-step-item"><span>1. Rango 15m (Apertura):</span>${step1Html}</div>
+        <div class="orb-step-item"><span>2. Confirmación 5m:</span>${step2Html}</div>
+        <div class="orb-step-item"><span>3. Ejecución 1m:</span>${step3Html}</div>
+      </div>
+      <div class="orb-p1-banner ${p1Class}">${p1Text}</div>
+    `;
+  }
+
+  function updatePanel(structure, obs, fvgs, liquidity, pd, signals, volume, session, htfTrend, ictData, orbResult) {
+    // Update ORB live status panel
+    updateORBPanel(orbResult || _latestOrbResult);
+
     // MTF
     for (const tf of TIMEFRAMES) {
       const el = document.getElementById(`mtf-${tf}`);
@@ -874,9 +1172,37 @@
     document.getElementById('liqCount').textContent = liquidity.length;
     document.getElementById('bosCount').textContent = (structure.bos || []).length + (structure.choch || []).length;
 
-    // Feed the SMC Diagnostic Ticker with fresh market data
-    updateTickerState(structure, obs, fvgs, liquidity, pd, signals, volume, session, htfTrend, ictData);
+    // Feed the SMC + ORB Diagnostic Ticker with fresh market data
+    updateTickerState(structure, obs, fvgs, liquidity, pd, signals, volume, session, htfTrend, ictData, orbResult || _latestOrbResult);
     rotateTicker();
+  }
+
+  function renderPriorityStackHtml(s) {
+    const pb = s.priorityBreakdown;
+    if (!pb) return '';
+    const p1Status = pb.p1 ? pb.p1.status : 'aligned';
+    const p1Summary = pb.p1 ? pb.p1.summary : 'Filtro Macro verificado';
+    const p2Label = pb.p2 ? pb.p2.label : (s.strategy === 'ORB' ? 'Ruptura ORB 5m + Gatillo 1m' : 'POI SMC / ICT');
+    const p3Items = pb.p3 && pb.p3.items && pb.p3.items.length > 0
+      ? pb.p3.items.join(' · ')
+      : 'Sin confluencias secundarias extra';
+
+    return `
+      <div class="priority-stack">
+        <div class="priority-row">
+          <span class="priority-tag p1-${p1Status}">P1 MACRO</span>
+          <span style="color:var(--text-primary);">${p1Summary}</span>
+        </div>
+        <div class="priority-row">
+          <span class="priority-tag p2">P2 SEÑAL</span>
+          <span style="color:var(--text-secondary);">${p2Label}</span>
+        </div>
+        <div class="priority-row">
+          <span class="priority-tag p3">P3 SEC.</span>
+          <span style="color:var(--text-muted);">${p3Items}</span>
+        </div>
+      </div>
+    `;
   }
 
   function renderTracker() {
@@ -886,18 +1212,21 @@
     document.getElementById('simLosses').textContent = myStats.losses;
     document.getElementById('simActive').textContent = MyTrades.getOpen().length;
 
-    // Filter by confluence quality if active
+    // Filter by strategy AND confluence quality
     const allActive = [...SignalTracker.getActive()];
     let active = allActive;
+    if (activeStrategyFilter && activeStrategyFilter !== 'all') {
+      active = active.filter(s => (s.strategy || 'SMC').toUpperCase() === activeStrategyFilter.toUpperCase());
+    }
     if (activeSignalFilter && activeSignalFilter !== 'all') {
-      active = allActive.filter(s => (s.confidence || '').toLowerCase() === activeSignalFilter.toLowerCase());
+      active = active.filter(s => (s.confidence || '').toLowerCase() === activeSignalFilter.toLowerCase());
     }
 
+    // Strict Priority Ranking Sort: P1 > P2 > P3 (rankScore descending), then newest first
     active.sort((a, b) => {
-      // 15m signals always on top
-      if (a.timeframe === '15m' && b.timeframe !== '15m') return -1;
-      if (b.timeframe === '15m' && a.timeframe !== '15m') return 1;
-      // Then by creation time (newest first)
+      const rA = typeof a.rankScore === 'number' ? a.rankScore : 0;
+      const rB = typeof b.rankScore === 'number' ? b.rankScore : 0;
+      if (rB !== rA) return rB - rA;
       return b.createdAt - a.createdAt;
     });
 
@@ -905,10 +1234,12 @@
     if (!sc) return;
 
     if (active.length === 0) {
-      if (activeSignalFilter !== 'all') {
-        sc.innerHTML = `<div class="no-signals onboarding-state">🔍 No hay señales activas con confluencia <b>${activeSignalFilter.toUpperCase()}</b> en este momento.</div>`;
+      if (activeStrategyFilter !== 'all' || activeSignalFilter !== 'all') {
+        const stratTxt = activeStrategyFilter !== 'all' ? ` [${activeStrategyFilter}]` : '';
+        const confTxt = activeSignalFilter !== 'all' ? ` con confianza <b>${activeSignalFilter.toUpperCase()}</b>` : '';
+        sc.innerHTML = `<div class="no-signals onboarding-state">🔍 No hay señales activas${stratTxt}${confTxt} en este momento.</div>`;
       } else {
-        sc.innerHTML = '<div class="no-signals onboarding-state">☕ Esperando confluencia institucional en BTC/USDT. ¡Consulta las Reglas de Oro de la Guía SMC!</div>';
+        sc.innerHTML = '<div class="no-signals onboarding-state">☕ Esperando confluencia institucional (SMC/ICT u ORB 15m▸5m▸1m) en BTC/USDT.</div>';
       }
     } else {
       const currentBtcPrice = candleData[currentTimeframe] && candleData[currentTimeframe].length > 0
@@ -919,6 +1250,10 @@
         const ageStr = age < 60 ? `${age}m` : `${Math.floor(age / 60)}h ${age % 60}m`;
         const feasibleClass = s.feasible ? 'feasible-yes' : 'feasible-no';
         const feasibleIcon = s.feasible ? '✅' : '⛔';
+        const strat = (s.strategy || 'SMC').toUpperCase();
+        const stratBadge = strat === 'ORB'
+          ? '<span class="signal-strategy-badge orb">ORB 15m▸5m▸1m</span>'
+          : '<span class="signal-strategy-badge smc">SMC / ICT</span>';
 
         // Calculate visual progress to TP vs SL (supports both LONG and SHORT)
         let progressPct = 50;
@@ -950,7 +1285,10 @@
         return `
           <div class="signal-card ${s.type}">
             <div class="signal-header">
-              <span class="signal-type ${s.type}">${s.type === 'long' ? '↑ LONG' : '↓ SHORT'}</span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span class="signal-type ${s.type}">${s.type === 'long' ? '↑ LONG' : '↓ SHORT'}</span>
+                ${stratBadge}
+              </div>
               <span class="signal-confidence ${s.confidence}">${s.confidence}</span>
             </div>
             <div class="signal-details">
@@ -963,6 +1301,8 @@
               <div class="signal-detail"><span class="signal-detail-label">TF</span><span class="signal-detail-value">${s.timeframe}</span></div>
               <div class="signal-detail"><span class="signal-detail-label">Hace</span><span class="signal-detail-value">${ageStr}</span></div>
             </div>
+
+            ${renderPriorityStackHtml(s)}
 
             <!-- Visual Progress Bar -->
             <div class="trade-progress-container">
@@ -1108,6 +1448,61 @@
       });
     }
 
+    // ORB Visual & Engine Coexistence Toggles
+    const toggleOrbRange = document.getElementById('toggle-orb-range');
+    const toggleOrbEvents = document.getElementById('toggle-orb-events');
+    const toggleEngineSmc = document.getElementById('toggle-engine-smc');
+    const toggleEngineOrb = document.getElementById('toggle-engine-orb');
+    const toggleOrbStrictP1 = document.getElementById('toggle-orb-strict-p1');
+    const orbTzSelect = document.getElementById('orbTzSelect');
+
+    if (typeof ORB !== 'undefined') {
+      const savedOrbCfg = ORB.getConfig();
+      if (orbTzSelect) orbTzSelect.value = savedOrbCfg.timezoneMode || 'auto_ny';
+      if (toggleOrbStrictP1) toggleOrbStrictP1.checked = savedOrbCfg.strictMacroFilter !== false;
+    }
+
+    if (toggleOrbRange) {
+      toggleOrbRange.addEventListener('change', (e) => {
+        activeToggles.orbRange = e.target.checked;
+        runAnalysis(currentTimeframe);
+      });
+    }
+    if (toggleOrbEvents) {
+      toggleOrbEvents.addEventListener('change', (e) => {
+        activeToggles.orbEvents = e.target.checked;
+        runAnalysis(currentTimeframe);
+      });
+    }
+    if (toggleEngineSmc) {
+      toggleEngineSmc.addEventListener('change', (e) => {
+        activeToggles.engineSmc = e.target.checked;
+        runAnalysis(currentTimeframe);
+      });
+    }
+    if (toggleEngineOrb) {
+      toggleEngineOrb.addEventListener('change', (e) => {
+        activeToggles.engineOrb = e.target.checked;
+        runAnalysis(currentTimeframe);
+      });
+    }
+    if (toggleOrbStrictP1) {
+      toggleOrbStrictP1.addEventListener('change', (e) => {
+        if (typeof ORB !== 'undefined') {
+          ORB.updateConfig({ strictMacroFilter: e.target.checked });
+        }
+        runAnalysis(currentTimeframe);
+      });
+    }
+    if (orbTzSelect) {
+      orbTzSelect.addEventListener('change', (e) => {
+        if (typeof ORB !== 'undefined') {
+          ORB.updateConfig({ timezoneMode: e.target.value });
+        }
+        runAnalysis(currentTimeframe);
+      });
+    }
+
     // Guide modal
     document.getElementById('guideBtn').addEventListener('click', () => {
       document.getElementById('guideOverlay').classList.add('visible');
@@ -1186,6 +1581,19 @@
           soundBtn.textContent = '🔇 Silencio';
           soundBtn.classList.add('muted');
         }
+      });
+    }
+
+    // Strategy Filter (Ambas / SMC / ORB)
+    const strategyFilterGroup = document.getElementById('strategyFilterGroup');
+    if (strategyFilterGroup) {
+      strategyFilterGroup.querySelectorAll('.btn-filter-conf').forEach(btn => {
+        btn.addEventListener('click', () => {
+          strategyFilterGroup.querySelectorAll('.btn-filter-conf').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          activeStrategyFilter = btn.dataset.strategy || 'all';
+          renderTracker();
+        });
       });
     }
 
@@ -1518,7 +1926,7 @@
   /**
    * Called by updatePanel() each analysis cycle to feed fresh data into the ticker state.
    */
-  function updateTickerState(structure, obs, fvgs, liquidity, pd, signals, volume, session, htfTrend, ictData) {
+  function updateTickerState(structure, obs, fvgs, liquidity, pd, signals, volume, session, htfTrend, ictData, orbResult) {
     const htf4h = htfAnalysis['4h'] ? htfAnalysis['4h'].structure.trend : 'neutral';
     const htf1d = htfAnalysis['1d'] ? htfAnalysis['1d'].structure.trend : 'neutral';
     const ictKZ = SMC.getICTKillzone ? SMC.getICTKillzone() : { isActive: false, killzone: '' };
@@ -1534,6 +1942,7 @@
     const patternLabels = patterns
       ? [...(patterns.candlePatterns || []), ...(patterns.chartPatterns || [])].map(p => p.label)
       : [];
+    const orbSession = orbResult && orbResult.activeSession ? orbResult.activeSession : null;
 
     _tickerState = {
       trend:           structure ? structure.trend : 'neutral',
@@ -1560,6 +1969,7 @@
       gateAllowShort:  gate ? gate.allowShort : false,
       gateBlockReason: gate ? gate.blockReason : null,
       patternLabels,
+      orbSession,
       signalCount:     activeSignals.length,
       signalType:      activeSignals.length > 0 ? activeSignals[0].type : '',
       signalConfidence: activeSignals.length > 0 ? (activeSignals[0].confidence || '').toUpperCase() : '',
@@ -1617,6 +2027,46 @@
         message: 'ALERTA MACRO ACTIVA: Noticias de alto impacto hoy. Sistema en modo observación — NO OPERAR hasta resolución de volatilidad.',
         score: 0
       });
+    }
+
+    // ──────────────────────────────────────────
+    // 🌅 ORB (OPENING RANGE BREAKOUT) DIAGNOSTICS (Ranked by P1 > P2 > P3)
+    // ──────────────────────────────────────────
+    if (s.orbSession) {
+      const os = s.orbSession;
+      const orbBrk = [...(os.breakouts5m || [])].reverse().find(b => !b.invalidated);
+      const orbEnt = os.entries1m && os.entries1m.length > 0 ? os.entries1m[os.entries1m.length - 1] : null;
+
+      if (orbEnt && orbEnt.p1 && orbEnt.p1.status === 'aligned') {
+        messages.push({
+          type: 'valid', category: 'ORB EJECUCIÓN 1M',
+          icon: '🌅',
+          message: `[ORB] Setup ${orbEnt.direction.toUpperCase()} completo (15m▸5m▸1m) en $${fp(orbEnt.entry)} ▸ ${orbEnt.p1.summary}. R:R 1:${orbEnt.rr}.`,
+          score: Math.max(6, score)
+        });
+      } else if (orbBrk && orbBrk.p1 && orbBrk.p1.status === 'counter') {
+        messages.push({
+          type: 'warning', category: 'ORB CONTRA FLUJO',
+          icon: '⚠',
+          message: `[ORB] Ruptura 5m ${orbBrk.direction === 'long' ? 'sobre ORB High' : 'bajo ORB Low'} ($${fp(orbBrk.closePrice)}) detectada en gráfico, pero ${orbBrk.p1.summary}. Evaluar con cautela.`,
+          score: 2
+        });
+      } else if (orbBrk && !orbEnt) {
+        messages.push({
+          type: orbBrk.p1 && orbBrk.p1.status === 'aligned' ? 'valid' : 'neutral',
+          category: 'ORB RUPTURA 5M',
+          icon: '⚡',
+          message: `[ORB] Paso 2 confirmado en 5m (${orbBrk.direction === 'long' ? '↑ ORB High' : '↓ ORB Low'}: $${fp(orbBrk.closePrice)}) · ${orbBrk.p1 ? orbBrk.p1.badge : ''}. Aguardando gatillo de entrada en 1m.`,
+          score: Math.max(4, score)
+        });
+      } else if (!orbBrk && os.unconfirmedTouches && os.unconfirmedTouches.length > 0) {
+        messages.push({
+          type: 'warning', category: 'ORB TOQUE SIN CIERRE',
+          icon: '◈',
+          message: `[ORB] Mecha sobre límite ORB ($${fp(os.orbLow)} – $${fp(os.orbHigh)}) sin cierre de confirmación en 5m. Evitando entrada prematura por toque.`,
+          score: 1
+        });
+      }
     }
 
     // ──────────────────────────────────────────

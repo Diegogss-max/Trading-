@@ -131,7 +131,8 @@ function generateSignals(candles, context) {
 
         if (sl < currentPrice && tp > currentPrice && rr >= 1.0) {
           const conf = evaluateConfluence('long', { ob, pd, inKillzone, volume, liquidity, candles: closedCandles, secPatterns });
-          signals.push({
+          signals.push(attachSMCPriority({
+            strategy: 'SMC',
             type: 'long',
             entry: currentPrice,
             sl,
@@ -142,7 +143,7 @@ function generateSignals(candles, context) {
             reason: buildReason('long', 'order_block', ob, pd, gate, structure, inKillzone, conf),
             time: currentCandle.time,
             timeframe
-          });
+          }, 'Order Block Alcista', conf, secPatterns));
         }
       }
     }
@@ -160,7 +161,8 @@ function generateSignals(candles, context) {
 
         if (sl < currentPrice && tp > currentPrice && rr >= 1.0) {
           const conf = evaluateConfluence('long', { fvg, pd, inKillzone, volume, liquidity, candles: closedCandles, secPatterns });
-          signals.push({
+          signals.push(attachSMCPriority({
+            strategy: 'SMC',
             type: 'long',
             entry: currentPrice,
             sl,
@@ -171,7 +173,7 @@ function generateSignals(candles, context) {
             reason: buildReason('long', 'fvg', fvg, pd, gate, structure, inKillzone, conf),
             time: currentCandle.time,
             timeframe
-          });
+          }, 'FVG Alcista', conf, secPatterns));
         }
       }
     }
@@ -185,7 +187,8 @@ function generateSignals(candles, context) {
 
       if (sl < currentPrice && tp > currentPrice && rr >= 1.0) {
         const conf = evaluateConfluence('long', { sweep: true, pd, inKillzone, volume, liquidity, candles: closedCandles, secPatterns });
-        signals.push({
+        signals.push(attachSMCPriority({
+          strategy: 'SMC',
           type: 'long',
           entry: currentPrice,
           sl,
@@ -196,7 +199,7 @@ function generateSignals(candles, context) {
           reason: buildReason('long', 'sweep', recentLowSweep, pd, gate, structure, inKillzone, conf),
           time: currentCandle.time,
           timeframe
-        });
+        }, 'Liquidity Sweep Alcista', conf, secPatterns));
       }
     }
 
@@ -213,7 +216,8 @@ function generateSignals(candles, context) {
 
       if (sl < currentPrice && tp > currentPrice && rr >= 1.0) {
         const conf = evaluateConfluence('long', { bosBreak: lastBullishBreak, pd, inKillzone, volume, liquidity, candles: closedCandles, secPatterns });
-        signals.push({
+        signals.push(attachSMCPriority({
+          strategy: 'SMC',
           type: 'long',
           entry: currentPrice,
           sl,
@@ -224,7 +228,7 @@ function generateSignals(candles, context) {
           reason: buildReason('long', 'structure_break', lastBullishBreak, pd, gate, structure, inKillzone, conf),
           time: currentCandle.time,
           timeframe
-        });
+        }, 'BOS/CHoCH Alcista Confirmado', conf, secPatterns));
       }
     }
   }
@@ -248,7 +252,8 @@ function generateSignals(candles, context) {
 
         if (sl > currentPrice && tp < currentPrice && rr >= 1.0) {
           const conf = evaluateConfluence('short', { ob, pd, inKillzone, volume, liquidity, candles: closedCandles, secPatterns });
-          signals.push({
+          signals.push(attachSMCPriority({
+            strategy: 'SMC',
             type: 'short',
             entry: currentPrice,
             sl,
@@ -259,7 +264,7 @@ function generateSignals(candles, context) {
             reason: buildReason('short', 'order_block', ob, pd, gate, structure, inKillzone, conf),
             time: currentCandle.time,
             timeframe
-          });
+          }, 'Order Block Bajista', conf, secPatterns));
         }
       }
     }
@@ -277,7 +282,8 @@ function generateSignals(candles, context) {
 
         if (sl > currentPrice && tp < currentPrice && rr >= 1.0) {
           const conf = evaluateConfluence('short', { fvg, pd, inKillzone, volume, liquidity, candles: closedCandles, secPatterns });
-          signals.push({
+          signals.push(attachSMCPriority({
+            strategy: 'SMC',
             type: 'short',
             entry: currentPrice,
             sl,
@@ -288,7 +294,7 @@ function generateSignals(candles, context) {
             reason: buildReason('short', 'fvg', fvg, pd, gate, structure, inKillzone, conf),
             time: currentCandle.time,
             timeframe
-          });
+          }, 'FVG Bajista', conf, secPatterns));
         }
       }
     }
@@ -302,7 +308,8 @@ function generateSignals(candles, context) {
 
       if (sl > currentPrice && tp < currentPrice && rr >= 1.0) {
         const conf = evaluateConfluence('short', { sweep: true, pd, inKillzone, volume, liquidity, candles: closedCandles, secPatterns });
-        signals.push({
+        signals.push(attachSMCPriority({
+          strategy: 'SMC',
           type: 'short',
           entry: currentPrice,
           sl,
@@ -313,7 +320,7 @@ function generateSignals(candles, context) {
           reason: buildReason('short', 'sweep', recentHighSweep, pd, gate, structure, inKillzone, conf),
           time: currentCandle.time,
           timeframe
-        });
+        }, 'Liquidity Sweep Bajista', conf, secPatterns));
       }
     }
 
@@ -330,7 +337,8 @@ function generateSignals(candles, context) {
 
       if (sl > currentPrice && tp < currentPrice && rr >= 1.0) {
         const conf = evaluateConfluence('short', { bosBreak: lastBearishBreak, pd, inKillzone, volume, liquidity, candles: closedCandles, secPatterns });
-        signals.push({
+        signals.push(attachSMCPriority({
+          strategy: 'SMC',
           type: 'short',
           entry: currentPrice,
           sl,
@@ -341,7 +349,7 @@ function generateSignals(candles, context) {
           reason: buildReason('short', 'structure_break', lastBearishBreak, pd, gate, structure, inKillzone, conf),
           time: currentCandle.time,
           timeframe
-        });
+        }, 'BOS/CHoCH Bajista Confirmado', conf, secPatterns));
       }
     }
   }
@@ -520,6 +528,28 @@ function detectLiquiditySweep(closedCandles, liquidity, type) {
 
 function formatPrice(price) {
   return Number(price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function attachSMCPriority(signal, p2Label, conf, secPatterns) {
+  const p3Items = secPatterns && secPatterns.labels ? [...secPatterns.labels] : [];
+  const p3Score = secPatterns ? secPatterns.bonusScore : 0;
+  const p2Score = Math.max(1, conf.score - p3Score);
+  const p1 = {
+    status: 'aligned',
+    weight: 100,
+    badge: 'A FAVOR P1',
+    summary: `A FAVOR de Tendencia 1.000v (${signal.type === 'long' ? 'Alcista' : 'Bajista'}) + Volumen ${signal.type === 'long' ? 'Comprador' : 'Vendedor'}`
+  };
+  const rankScore = p1.weight + Math.min(4, p2Score) * 10 + Math.min(4, p3Score);
+  return {
+    ...signal,
+    rankScore,
+    priorityBreakdown: {
+      p1,
+      p2: { strategy: 'SMC', score: Math.min(4, p2Score), label: p2Label },
+      p3: { score: Math.min(4, p3Score), items: p3Items }
+    }
+  };
 }
 
 function deduplicateSignals(signals) {
