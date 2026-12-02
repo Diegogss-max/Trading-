@@ -212,9 +212,18 @@
         <!-- Macroeconomic Calendar Section -->
         <div class="panel-section macro-news-section">
           <h3>📅 Noticias Macro (USD)</h3>
-          <div class="macro-news-container">
-            <div class="news-list" id="macroNewsList">
-              <div class="no-signals">Cargando noticias...</div>
+          <div>
+            <div class="signals-header-wrapper" style="margin-bottom:8px;">
+              <span style="font-size:10px;color:var(--text-muted);">Horario Chile (CL)</span>
+              <div class="confluence-filter-group" id="macroFilterGroup">
+                <button class="btn-filter-conf active" data-macro-view="today">Hoy</button>
+                <button class="btn-filter-conf" data-macro-view="week">Semana</button>
+              </div>
+            </div>
+            <div class="macro-news-container">
+              <div class="news-list" id="macroNewsList">
+                <div class="no-signals">Cargando noticias...</div>
+              </div>
             </div>
           </div>
         </div>

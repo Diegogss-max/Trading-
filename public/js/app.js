@@ -204,6 +204,111 @@
     loadMacroNews(); // Cargar noticias macroeconómicas del servidor
   }
 
+  let _macroNewsItems = [];
+  let _macroViewMode = 'today'; // 'today' | 'week'
+  const MACRO_CACHE_KEY = 'forbes_macro_news_cache_v2';
+
+  function getChileDayKey(dateObj) {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Santiago',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(dateObj);
+  }
+
+  function renderMacroNewsList() {
+    const listEl = document.getElementById('macroNewsList');
+    if (!listEl) return;
+
+    if (!_macroNewsItems || _macroNewsItems.length === 0) {
+      listEl.innerHTML = '<div class="no-signals">Sin noticias macro disponibles esta semana</div>';
+      return;
+    }
+
+    const todayClKey = getChileDayKey(new Date());
+    const todayEvents = _macroNewsItems.filter(e => getChileDayKey(new Date(e.date)) === todayClKey);
+
+    // If viewing 'today' and there are 0 events today, show upcoming/weekly events with an informative header
+    let itemsToRender = _macroViewMode === 'today' ? todayEvents : _macroNewsItems;
+    let emptyTodayNote = '';
+
+    if (_macroViewMode === 'today' && todayEvents.length === 0) {
+      const nowMs = Date.now();
+      const upcoming = _macroNewsItems.filter(e => new Date(e.date).getTime() >= nowMs - 6 * 3600 * 1000);
+      itemsToRender = upcoming.length > 0 ? upcoming : _macroNewsItems;
+      emptyTodayNote = '<div style="font-size:10.5px;color:var(--text-muted);text-align:center;padding:4px 6px 8px;">☕ Sin eventos USD hoy · Mostrando próximos de la semana</div>';
+    }
+
+    const cardsHtml = itemsToRender.map(e => {
+      const eDate = new Date(e.date);
+      const evDayKey = getChileDayKey(eDate);
+      const isToday = evDayKey === todayClKey;
+
+      const timeLabel = new Intl.DateTimeFormat('es-CL', {
+        timeZone: 'America/Santiago',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      }).format(eDate);
+
+      const dayShort = new Intl.DateTimeFormat('es-CL', {
+        timeZone: 'America/Santiago',
+        weekday: 'short',
+        day: '2-digit',
+        month: '2-digit'
+      }).format(eDate);
+
+      const displayTime = isToday ? `Hoy · ${timeLabel} CL` : `${dayShort} · ${timeLabel} CL`;
+
+      let starsStr = '';
+      let starsClass = '';
+      if (e.stars === 3) {
+        starsStr = '★★★';
+        starsClass = 'high';
+      } else if (e.stars === 2) {
+        starsStr = '★★☆';
+        starsClass = 'medium';
+      } else if (e.stars === 1) {
+        starsStr = '★☆☆';
+        starsClass = 'low';
+      } else {
+        starsStr = 'Holiday';
+        starsClass = 'holiday';
+      }
+
+      const impactClass = e.impact ? `impact-${String(e.impact).toLowerCase()}` : '';
+      const hasActual = e.actual !== null && e.actual !== undefined && e.actual !== '' && e.actual !== '--';
+
+      return `
+        <div class="news-card ${impactClass}">
+          <div class="news-card-header">
+            <span class="news-time-badge">${displayTime}</span>
+            <span class="news-stars ${starsClass}">${starsStr}</span>
+          </div>
+          <div class="news-title">${e.title}</div>
+          <div class="news-details" style="${hasActual ? 'grid-template-columns: 1fr 1fr 1fr;' : ''}">
+            ${hasActual ? `
+            <div class="news-detail">
+              <span class="news-detail-label">Actual</span>
+              <span class="news-detail-value" style="color:var(--text-primary);">${e.actual}</span>
+            </div>` : ''}
+            <div class="news-detail">
+              <span class="news-detail-label">Previsión</span>
+              <span class="news-detail-value">${e.forecast || '--'}</span>
+            </div>
+            <div class="news-detail">
+              <span class="news-detail-label">Previo</span>
+              <span class="news-detail-value">${e.previous || '--'}</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    listEl.innerHTML = emptyTodayNote + cardsHtml;
+  }
+
   async function loadMacroNews() {
     const listEl = document.getElementById('macroNewsList');
     const warningEl = document.getElementById('macroWarningBanner');
@@ -212,142 +317,70 @@
     try {
       let news = null;
 
-      // Intentar primero obtener las noticias del servidor local
+      // 1. Obtener desde el endpoint /api/news (Vercel Serverless con failover TradingView + ForexFactory o Express local)
       try {
         const resp = await fetch('/api/news');
         if (resp.ok) {
-          news = await resp.json();
-        } else {
-          console.log('Local API news not available (status ' + resp.status + '). Trying direct feed fallback...');
+          const parsed = await resp.json();
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            news = parsed;
+            try {
+              localStorage.setItem(MACRO_CACHE_KEY, JSON.stringify({ ts: Date.now(), items: news }));
+            } catch (e) { /* ignore quota */ }
+          }
         }
       } catch (apiErr) {
-        console.log('Local API news connection failed. Trying direct feed fallback...');
+        console.warn('API /api/news connection issue, checking local cache fallback:', apiErr.message);
       }
 
-      // Si falló el servidor local (ej. desplegado estático en Vercel), obtenemos el feed directo desde el CDN
+      // 2. Respaldo en caché local del navegador si hubo corte temporal de red
       if (!news || news.length === 0) {
-        const directResp = await fetch('https://nfs.faireconomy.media/ff_calendar_thisweek.json');
-        if (!directResp.ok) {
-          throw new Error(`Direct CDN feed returned status ${directResp.status}`);
-        }
-        const rawNews = await directResp.json();
-
-        // Mapeo auxiliar de estrellas
-        const getStarRating = (impact) => {
-          switch (String(impact).toLowerCase()) {
-            case 'high': return 3;
-            case 'medium': return 2;
-            case 'low': return 1;
-            default: return 0;
+        try {
+          const cached = JSON.parse(localStorage.getItem(MACRO_CACHE_KEY) || 'null');
+          if (cached && Array.isArray(cached.items) && cached.items.length > 0 && Date.now() - cached.ts < 48 * 3600 * 1000) {
+            news = cached.items;
           }
-        };
-
-        // Filtrar solo las noticias de USD y estructurarlas igual que el backend
-        news = rawNews
-          .filter(e => e.country === 'USD')
-          .map(e => ({
-            title: e.title,
-            country: e.country,
-            date: e.date,
-            impact: e.impact,
-            stars: getStarRating(e.impact),
-            forecast: e.forecast || '--',
-            previous: e.previous || '--'
-          }));
+        } catch (cacheErr) { /* ignore */ }
       }
 
       if (!news || news.length === 0) {
-        if (listEl) listEl.innerHTML = '<div class="no-signals">Sin noticias esta semana</div>';
+        if (listEl) listEl.innerHTML = '<div class="no-signals">Sin noticias macro disponibles en este momento</div>';
         if (warningEl) warningEl.style.display = 'none';
         return;
       }
 
-      // Helper para verificar si un evento es el día de hoy
-      const today = new Date();
-      const isEventToday = (dateStr) => {
-        const d = new Date(dateStr);
-        return d.getDate() === today.getDate() &&
-               d.getMonth() === today.getMonth() &&
-               d.getFullYear() === today.getFullYear();
-      };
+      _macroNewsItems = news;
 
-      // Filtrar noticias de alto impacto (3 estrellas) que sucedan hoy
-      const todayHighEvents = news.filter(e => isEventToday(e.date) && e.stars === 3);
+      const todayClKey = getChileDayKey(new Date());
+      const todayHighEvents = news.filter(e => getChileDayKey(new Date(e.date)) === todayClKey && e.stars === 3);
 
       if (todayHighEvents.length > 0) {
-        // Set macro risk flag for the diagnostic ticker
         if (typeof _tickerState !== 'undefined') {
           _tickerState.macroRisk = true;
         }
         if (warningEl && warningTextEl) {
           const eventDetails = todayHighEvents.map(e => {
-            const time = new Date(e.date).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-            return `<b>${e.title}</b> (${time})`;
+            const time = new Intl.DateTimeFormat('es-CL', {
+              timeZone: 'America/Santiago',
+              hour: '2-digit',
+              minute: '2-digit',
+              hour12: false
+            }).format(new Date(e.date));
+            return `<b>${e.title}</b> (${time} CL)`;
           }).join(', ');
-          
+
+          const warnMsg = `Hoy hay noticias USD de alto impacto (3★): ${todayHighEvents.map(e => e.title).join(', ')}.`;
           warningTextEl.innerHTML = `⚠️ <b>ALERTA DE VOLATILIDAD:</b> Hoy hay noticias de alto impacto (3★): ${eventDetails}. ¡Se recomienda NO OPERAR hoy!`;
           warningEl.style.display = 'flex';
+          if (window.TelegramNotifier) window.TelegramNotifier.notifyMacro(warnMsg);
         }
       } else {
         if (warningEl) warningEl.style.display = 'none';
       }
 
-      // Renderizar listado de noticias en la barra lateral (filtrado solo para el día actual)
-      if (listEl) {
-        const todayNews = news.filter(e => isEventToday(e.date));
-
-        if (todayNews.length === 0) {
-          listEl.innerHTML = '<div class="no-signals" style="text-align: center; padding: 15px 10px;">☕ Sin noticias de USD programadas para hoy</div>';
-        } else {
-          listEl.innerHTML = todayNews.map(e => {
-            const eDate = new Date(e.date);
-            const timeLabel = eDate.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-            const displayTime = `Hoy · ${timeLabel}`;
-
-            // Formateo de estrellas físicas y clase de color
-            let starsStr = '';
-            let starsClass = '';
-            if (e.stars === 3) {
-              starsStr = '★★★';
-              starsClass = 'high';
-            } else if (e.stars === 2) {
-              starsStr = '★★☆';
-              starsClass = 'medium';
-            } else if (e.stars === 1) {
-              starsStr = '★☆☆';
-              starsClass = 'low';
-            } else {
-              starsStr = 'Holiday';
-              starsClass = 'holiday';
-            }
-
-            const impactClass = e.impact ? `impact-${e.impact.toLowerCase()}` : '';
-
-            return `
-              <div class="news-card ${impactClass}">
-                <div class="news-card-header">
-                  <span class="news-time-badge">${displayTime}</span>
-                  <span class="news-stars ${starsClass}">${starsStr}</span>
-                </div>
-                <div class="news-title">${e.title}</div>
-                <div class="news-details">
-                  <div class="news-detail">
-                    <span class="news-detail-label">Previsión</span>
-                    <span class="news-detail-value">${e.forecast}</span>
-                  </div>
-                  <div class="news-detail">
-                    <span class="news-detail-label">Previo</span>
-                    <span class="news-detail-value">${e.previous}</span>
-                  </div>
-                </div>
-              </div>
-            `;
-          }).join('');
-        }
-      }
-
+      renderMacroNewsList();
     } catch (err) {
-      console.warn('Error loading macroeconomic news (falling back silently):', err.message);
+      console.warn('Error loading macroeconomic news:', err.message);
       if (listEl) {
         listEl.innerHTML = '<div class="no-signals" style="color:var(--accent-red)">⚠️ Error al cargar noticias macro.</div>';
       }
@@ -1587,6 +1620,19 @@
           soundBtn.textContent = '🔇 Silencio';
           soundBtn.classList.add('muted');
         }
+      });
+    }
+
+    // Macro News Filter (Hoy / Semana)
+    const macroFilterGroup = document.getElementById('macroFilterGroup');
+    if (macroFilterGroup) {
+      macroFilterGroup.querySelectorAll('.btn-filter-conf').forEach(btn => {
+        btn.addEventListener('click', () => {
+          macroFilterGroup.querySelectorAll('.btn-filter-conf').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          _macroViewMode = btn.dataset.macroView || 'today';
+          renderMacroNewsList();
+        });
       });
     }
 
