@@ -3,7 +3,7 @@
  * Independent from SMC/ICT engine (public/js/smc.js).
  *
  * Implements:
- * 1. Daily Opening Ranges (first 15m candle at 09:30 AM NY / 10:30 AM Chile in summer EDT,
+ * 1. Daily Opening Ranges (first 15m candle at 09:30 AM NY = 11:30 AM Chile in summer CLST/EST,
  *    with explicit & configurable timezone / DST modes).
  * 2. Multi-Timeframe ORB Pipeline:
  *    - Step 1 (15m): Extract ORB High, ORB Low, ORB Mid once 15m opening candle closes.
@@ -24,17 +24,19 @@
 const ORB = (function () {
   'use strict';
 
-  const STORAGE_KEY = 'forbes_orb_config_v1';
+  const STORAGE_KEY = 'forbes_orb_config_v2';
 
   const DEFAULT_CONFIG = {
-    // 'auto_ny'    -> 09:30 AM America/New_York (automatic US DST: EDT=13:30 UTC / 10:30 CLST, EST=14:30 UTC / 11:30 CLST)
-    // 'chile_1030' -> 10:30 AM America/Santiago (fixed Chile local time)
-    // 'utc_1330'   -> 13:30 UTC (fixed NY Summer EDT / 10:30 CLST)
-    // 'utc_1430'   -> 14:30 UTC (fixed NY Winter EST / 11:30 CLST)
+    // 'auto_ny'    -> 09:30 AM America/New_York (Auto DST: 11:30 AM Chile en verano CLST/EST, 09:30 AM CL en invierno CLT/EDT, 10:30 AM CL en transición)
+    // 'chile_1130' -> 11:30 AM America/Santiago fijo (Verano Chile / Invierno NY EST)
+    // 'chile_0930' -> 09:30 AM America/Santiago fijo (Invierno Chile / Verano NY EDT)
+    // 'chile_1030' -> 10:30 AM America/Santiago fijo (Semanas de transición DST)
+    // 'utc_1430'   -> 14:30 UTC fijo (09:30 EST / 11:30 CLST)
+    // 'utc_1330'   -> 13:30 UTC fijo (09:30 EDT / 10:30 CLST)
     timezoneMode: 'auto_ny',
     nyOpenHour: 9,
     nyOpenMinute: 30,
-    chileOpenHour: 10,
+    chileOpenHour: 11,
     chileOpenMinute: 30,
     sessionWindowMinutes: 390, // 09:30 - 16:00 NY regular session (6.5h)
     executionWindowMinutes: 90, // up to 90m after 5m breakout close to execute 1m entry
@@ -131,16 +133,24 @@ const ORB = (function () {
     let dayKey = ny.dayKey;
 
     switch (config.timezoneMode) {
-      case 'chile_1030':
-        isOpeningCandle = cl.hour === config.chileOpenHour && cl.minute === config.chileOpenMinute;
+      case 'chile_1130':
+        isOpeningCandle = cl.hour === 11 && cl.minute === 30;
         dayKey = cl.dayKey;
         break;
-      case 'utc_1330':
-        isOpeningCandle = utcHour === 13 && utcMinute === 30;
-        dayKey = utcDayKey;
+      case 'chile_1030':
+        isOpeningCandle = cl.hour === 10 && cl.minute === 30;
+        dayKey = cl.dayKey;
+        break;
+      case 'chile_0930':
+        isOpeningCandle = cl.hour === 9 && cl.minute === 30;
+        dayKey = cl.dayKey;
         break;
       case 'utc_1430':
         isOpeningCandle = utcHour === 14 && utcMinute === 30;
+        dayKey = utcDayKey;
+        break;
+      case 'utc_1330':
+        isOpeningCandle = utcHour === 13 && utcMinute === 30;
         dayKey = utcDayKey;
         break;
       case 'auto_ny':

@@ -944,14 +944,14 @@
             }));
           }
 
-          // Compact opening bell marker on the last 3 sessions
+          // Compact opening bell marker on the last 3 sessions (shows Chile time e.g. 11:30 CL)
           if (idx >= visibleSessions.length - 3) {
             orbMarkers.push({
               time: startSnap,
               position: 'aboveBar',
               color: '#00e5ff',
               shape: 'square',
-              text: `🌅 ORB ${sess.shortDate}`
+              text: `🌅 ORB ${sess.clLabel || '11:30 CL'} (${sess.shortDate})`
             });
           }
         }
@@ -1032,11 +1032,17 @@
     if (!card) return;
 
     if (!orbResult || !orbResult.activeSession) {
-      card.innerHTML = '<div class="no-signals" style="padding:6px 0;">Esperando vela de apertura de 15m (09:30 NY)...</div>';
+      card.innerHTML = '<div class="no-signals" style="padding:6px 0;">Esperando vela de apertura de 15m (11:30 AM CL / 09:30 NY)...</div>';
       return;
     }
 
     const sess = orbResult.activeSession;
+
+    // Keep Auto-DST option label synced with today's exact Chile opening hour (e.g. 11:30 CL in Chile summer)
+    const autoOpt = document.getElementById('orbAutoNyOption');
+    if (autoOpt && sess.clLabel && orbResult.config && orbResult.config.timezoneMode === 'auto_ny') {
+      autoOpt.textContent = `${sess.clLabel} (Auto DST · ${sess.nyLabel})`;
+    }
     const macro = orbResult.macroContext || {};
     const activeBrk = [...sess.breakouts5m].reverse().find(b => !b.invalidated) || sess.breakouts5m[sess.breakouts5m.length - 1] || null;
     const activeEnt = sess.entries1m.length > 0 ? sess.entries1m[sess.entries1m.length - 1] : null;
@@ -1094,7 +1100,7 @@
     card.innerHTML = `
       <div class="orb-header-row">
         <span class="orb-date-badge">${sess.dayKey} ${sess.isWeekend ? '· 24/7' : '· NY'}</span>
-        <span style="color:var(--text-muted);font-size:10px;">${sess.nyLabel} · ${sess.clLabel}</span>
+        <span style="color:var(--text-primary);font-size:10.5px;font-weight:600;">${sess.clLabel} · <span style="color:var(--text-muted);font-weight:400;">${sess.nyLabel}</span></span>
       </div>
       <div class="orb-levels-grid">
         <div class="orb-level-box">
