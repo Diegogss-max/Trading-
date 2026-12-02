@@ -1,29 +1,124 @@
 /**
- * Signal Generator
- * Combines all SMC concepts to generate trade signals
- * More aggressive detection: proximity to zones, multiple triggers, lower R:R threshold
+ * Signal Generator (SMC / ICT Institutional Engine)
+ * Hierarchy:
+ * 1. HARD FILTERS (Mandatory Priority Gates):
+ *    - Primary Trend (1,000-candle expanded structure + HTF 4H/1D alignment)
+ *    - Predominant Volume (institutional buying vs selling volume flow)
+ *    -> Bearish trend/volume strictly prohibits LONG signals; Bullish trend/volume strictly prohibits SHORT signals.
+ * 2. PRIMARY TRIGGERS (SMC / ICT POIs):
+ *    - Unmitigated Order Blocks, Fair Value Gaps, Liquidity Sweeps, Confirmed Closed-Body BOS/CHoCH in P/D
+ *    -> Symmetric support for both LONG and SHORT setups.
+ * 3. SECONDARY CONFLUENCES (Confidence Boosters ONLY, never standalone triggers):
+ *    - Candlestick patterns (Engulfing, Pin Bars, Morning/Evening Star, Tweezers, Rejections)
+ *    - Chartist figures (Double Top/Bottom, Head & Shoulders / Inverse H&S, Contracting Wedges)
  */
 
+const { analyzeVolume } = require('./volume');
+const { detectPatterns, getSecondaryPatternConfluence } = require('./patterns');
+
+function getClosedCandles(candles) {
+  if (!Array.isArray(candles) || candles.length === 0) return [];
+  const last = candles[candles.length - 1];
+  if (last && last.closed === false && candles.length > 1) {
+    return candles.slice(0, -1);
+  }
+  return candles;
+}
+
+function resolvePrimaryTrend(structure, htfAnalysis) {
+  const tfTrend = (structure && structure.trend) || 'neutral';
+  const macroTrend = (structure && structure.macroTrend) || tfTrend;
+
+  const t4h = htfAnalysis && htfAnalysis['4h'] && htfAnalysis['4h'].structure
+    ? htfAnalysis['4h'].structure.trend
+    : 'neutral';
+  const t1d = htfAnalysis && htfAnalysis['1d'] && htfAnalysis['1d'].structure
+    ? htfAnalysis['1d'].structure.trend
+    : 'neutral';
+
+  let htfBias = 'neutral';
+  if (t4h !== 'neutral' && t1d !== 'neutral') {
+    if (t4h === t1d) {
+      htfBias = t4h;
+    } else if (macroTrend === t4h || macroTrend === t1d) {
+      htfBias = macroTrend;
+    } else {
+      htfBias = 'neutral';
+    }
+  } else if (t4h !== 'neutral') {
+    htfBias = t4h;
+  } else if (t1d !== 'neutral') {
+    htfBias = t1d;
+  }
+
+  if (htfBias === 'neutral') return tfTrend;
+  if (tfTrend === 'neutral' || tfTrend === htfBias) return htfBias;
+  if (t4h === t1d && t4h !== 'neutral') return htfBias;
+
+  // Conflicting HTF vs expanded TF structure -> neutral (blocks forced trades)
+  return 'neutral';
+}
+
+function getDirectionalGate(candles, structure, htfAnalysis, volume) {
+  const volData = volume || analyzeVolume(candles);
+  const volumeBias = volData
+    ? (volData.predominantBias ||
+       (volData.pressure && volData.pressure.bias) ||
+       (volData.pressure && volData.pressure.dominance === 'buyers'
+         ? 'bullish'
+         : volData.pressure && volData.pressure.dominance === 'sellers'
+         ? 'bearish'
+         : 'neutral'))
+    : 'neutral';
+
+  const primaryTrend = resolvePrimaryTrend(structure, htfAnalysis);
+
+  return {
+    primaryTrend,
+    volumeBias,
+    allowLong: primaryTrend === 'bullish' && volumeBias === 'bullish',
+    allowShort: primaryTrend === 'bearish' && volumeBias === 'bearish'
+  };
+}
+
 function generateSignals(candles, context) {
-  const { structure, obs, fvgs, liquidity, pd, htfAnalysis, timeframe, session, volume } = context;
+  const {
+    structure,
+    obs = [],
+    fvgs = [],
+    liquidity = [],
+    pd,
+    htfAnalysis,
+    timeframe,
+    session,
+    volume,
+    patterns: providedPatterns
+  } = context;
+
+  if (!candles || candles.length < 30 || !structure) return [];
+
+  const gate = getDirectionalGate(candles, structure, htfAnalysis, volume);
+  if (!gate.allowLong && !gate.allowShort) {
+    return [];
+  }
+
   const signals = [];
-  const currentPrice = candles[candles.length - 1].close;
   const currentCandle = candles[candles.length - 1];
-  const prevCandle = candles[candles.length - 2];
+  const currentPrice = currentCandle.close;
+  const closedCandles = getClosedCandles(candles);
+  const closedLen = closedCandles.length;
 
-  // Get HTF trend for confluence
-  const htfTrend = getHTFTrend(htfAnalysis);
-
-  // Session filter: boost confidence during killzones
+  const patterns = providedPatterns || detectPatterns(candles, structure);
   const inKillzone = session ? session.isKillzoneActive : false;
-
-  // Proximity threshold: 0.3% of price (catches zones within ~$250 for BTC)
   const proximityThreshold = currentPrice * 0.003;
 
-  // --- LONG SIGNALS ---
-  // Always allow both directions - HTF trend affects confidence, not permission
-  {
-    // 1. Price at or near bullish OB
+  // ==========================================
+  // LONG SIGNALS (Requires Bullish Trend + Bullish Predominant Volume)
+  // ==========================================
+  if (gate.allowLong) {
+    const secPatterns = getSecondaryPatternConfluence(patterns, 'long');
+
+    // 1. Bullish Order Block
     for (const ob of obs.filter(o => o.type === 'ob_bullish')) {
       const isInside = currentPrice >= ob.bottom && currentPrice <= ob.top;
       const isAboveNear = currentPrice - ob.top > 0 && currentPrice - ob.top <= proximityThreshold;
@@ -34,15 +129,17 @@ function generateSignals(candles, context) {
         const tp = findNextTarget(currentPrice, 'long', fvgs, liquidity, pd);
         const rr = calculateRR(currentPrice, sl, tp);
 
-        if (rr >= 1.0) {
+        if (sl < currentPrice && tp > currentPrice && rr >= 1.0) {
+          const conf = evaluateConfluence('long', { ob, pd, inKillzone, volume, liquidity, candles: closedCandles, secPatterns });
           signals.push({
             type: 'long',
             entry: currentPrice,
             sl,
             tp,
             rr: rr.toFixed(2),
-            confidence: getConfidence(ob, pd, htfTrend, 'long', inKillzone, volume),
-            reason: buildReason('long', 'order_block', ob, pd, htfTrend, structure, inKillzone),
+            confidence: conf.level,
+            confluences: conf.details,
+            reason: buildReason('long', 'order_block', ob, pd, gate, structure, inKillzone, conf),
             time: currentCandle.time,
             timeframe
           });
@@ -50,7 +147,7 @@ function generateSignals(candles, context) {
       }
     }
 
-    // 2. Price at or near bullish FVG
+    // 2. Bullish FVG
     for (const fvg of fvgs.filter(f => f.type === 'fvg_bullish')) {
       const isInside = currentPrice >= fvg.bottom && currentPrice <= fvg.top;
       const isAboveNear = currentPrice - fvg.top >= 0 && currentPrice - fvg.top <= proximityThreshold;
@@ -61,15 +158,17 @@ function generateSignals(candles, context) {
         const tp = findNextTarget(currentPrice, 'long', fvgs, liquidity, pd);
         const rr = calculateRR(currentPrice, sl, tp);
 
-        if (rr >= 1.0) {
+        if (sl < currentPrice && tp > currentPrice && rr >= 1.0) {
+          const conf = evaluateConfluence('long', { fvg, pd, inKillzone, volume, liquidity, candles: closedCandles, secPatterns });
           signals.push({
             type: 'long',
             entry: currentPrice,
             sl,
             tp,
             rr: rr.toFixed(2),
-            confidence: getConfidence(null, pd, htfTrend, 'long', inKillzone, volume),
-            reason: buildReason('long', 'fvg', fvg, pd, htfTrend, structure, inKillzone),
+            confidence: conf.level,
+            confluences: conf.details,
+            reason: buildReason('long', 'fvg', fvg, pd, gate, structure, inKillzone, conf),
             time: currentCandle.time,
             timeframe
           });
@@ -77,76 +176,245 @@ function generateSignals(candles, context) {
       }
     }
 
-    // 3. Liquidity sweep + reversal (inducement)
-    const recentSweep = detectLiquiditySweep(candles, liquidity, 'low');
-    if (recentSweep) {
-      const sl = recentSweep.sweepLow - (currentPrice - recentSweep.sweepLow) * 0.15;
+    // 3. Bullish Liquidity Sweep (sell-side liquidity swept + closed back above)
+    const recentLowSweep = detectLiquiditySweep(closedCandles, liquidity, 'low');
+    if (recentLowSweep) {
+      const sl = recentLowSweep.sweepLow - Math.max(currentPrice - recentLowSweep.sweepLow, currentPrice * 0.001) * 0.15;
       const tp = findNextTarget(currentPrice, 'long', fvgs, liquidity, pd);
       const rr = calculateRR(currentPrice, sl, tp);
 
-      if (rr >= 1.0) {
+      if (sl < currentPrice && tp > currentPrice && rr >= 1.0) {
+        const conf = evaluateConfluence('long', { sweep: true, pd, inKillzone, volume, liquidity, candles: closedCandles, secPatterns });
         signals.push({
           type: 'long',
           entry: currentPrice,
           sl,
           tp,
           rr: rr.toFixed(2),
-          confidence: 'high',
-          reason: `Liquidity sweep en ${formatPrice(recentSweep.sweepLow)}. Barrió stops y revirtió. HTF: ${htfTrend}. ${inKillzone ? '⚡ En Killzone.' : ''}`,
+          confidence: conf.level,
+          confluences: conf.details,
+          reason: buildReason('long', 'sweep', recentLowSweep, pd, gate, structure, inKillzone, conf),
           time: currentCandle.time,
           timeframe
         });
       }
     }
 
-    // 4. BOS/CHoCH bullish + discount zone (new trigger)
-    if (structure.bos.length > 0 || structure.choch.length > 0) {
-      const lastBullishBreak = [...structure.bos, ...structure.choch]
-        .filter(b => b.type.includes('bullish'))
-        .sort((a, b) => b.index - a.index)[0];
+    // 4. Confirmed Closed-Body Bullish BOS/CHoCH + Discount Zone
+    const lastBullishBreak = [...(structure.bos || []), ...(structure.choch || [])]
+      .filter(b => b.type.includes('bullish') && b.confirmed !== false)
+      .sort((a, b) => b.index - a.index)[0];
 
-      if (lastBullishBreak && pd && pd.position === 'discount') {
-        const recentBreak = lastBullishBreak.index > candles.length - 15;
-        if (recentBreak) {
-          const swingLow = findRecentSwingLow(candles, 10);
-          const sl = swingLow - (currentPrice - swingLow) * 0.1;
-          const tp = findNextTarget(currentPrice, 'long', fvgs, liquidity, pd);
-          const rr = calculateRR(currentPrice, sl, tp);
+    if (lastBullishBreak && pd && pd.position === 'discount' && lastBullishBreak.index >= closedLen - 15) {
+      const swingLow = findRecentSwingLow(closedCandles, 12);
+      const sl = swingLow - Math.max(currentPrice - swingLow, currentPrice * 0.001) * 0.1;
+      const tp = findNextTarget(currentPrice, 'long', fvgs, liquidity, pd);
+      const rr = calculateRR(currentPrice, sl, tp);
 
-          if (rr >= 1.0) {
-            signals.push({
-              type: 'long',
-              entry: currentPrice,
-              sl,
-              tp,
-              rr: rr.toFixed(2),
-              confidence: getConfidence(null, pd, htfTrend, 'long', inKillzone, volume),
-              reason: `BOS/CHoCH alcista reciente. Precio en zona de descuento. HTF: ${htfTrend}. SL bajo último swing low. ${inKillzone ? '⚡ En Killzone.' : ''}`,
-              time: currentCandle.time,
-              timeframe
-            });
-          }
-        }
+      if (sl < currentPrice && tp > currentPrice && rr >= 1.0) {
+        const conf = evaluateConfluence('long', { bosBreak: lastBullishBreak, pd, inKillzone, volume, liquidity, candles: closedCandles, secPatterns });
+        signals.push({
+          type: 'long',
+          entry: currentPrice,
+          sl,
+          tp,
+          rr: rr.toFixed(2),
+          confidence: conf.level,
+          confluences: conf.details,
+          reason: buildReason('long', 'structure_break', lastBullishBreak, pd, gate, structure, inKillzone, conf),
+          time: currentCandle.time,
+          timeframe
+        });
       }
     }
   }
 
-  // --- SHORT SIGNALS omitted per user request ---
+  // ==========================================
+  // SHORT SIGNALS (Requires Bearish Trend + Bearish Predominant Volume)
+  // ==========================================
+  if (gate.allowShort) {
+    const secPatterns = getSecondaryPatternConfluence(patterns, 'short');
 
-  // Deduplicate and sort by confidence
+    // 1. Bearish Order Block
+    for (const ob of obs.filter(o => o.type === 'ob_bearish')) {
+      const isInside = currentPrice >= ob.bottom && currentPrice <= ob.top;
+      const isAboveNear = currentPrice - ob.top > 0 && currentPrice - ob.top <= proximityThreshold;
+      const isBelowNear = ob.bottom - currentPrice > 0 && ob.bottom - currentPrice <= proximityThreshold;
+
+      if (isInside || isAboveNear || isBelowNear) {
+        const sl = ob.top + (ob.top - ob.bottom) * 0.3;
+        const tp = findNextTarget(currentPrice, 'short', fvgs, liquidity, pd);
+        const rr = calculateRR(currentPrice, sl, tp);
+
+        if (sl > currentPrice && tp < currentPrice && rr >= 1.0) {
+          const conf = evaluateConfluence('short', { ob, pd, inKillzone, volume, liquidity, candles: closedCandles, secPatterns });
+          signals.push({
+            type: 'short',
+            entry: currentPrice,
+            sl,
+            tp,
+            rr: rr.toFixed(2),
+            confidence: conf.level,
+            confluences: conf.details,
+            reason: buildReason('short', 'order_block', ob, pd, gate, structure, inKillzone, conf),
+            time: currentCandle.time,
+            timeframe
+          });
+        }
+      }
+    }
+
+    // 2. Bearish FVG
+    for (const fvg of fvgs.filter(f => f.type === 'fvg_bearish')) {
+      const isInside = currentPrice >= fvg.bottom && currentPrice <= fvg.top;
+      const isAboveNear = currentPrice - fvg.top >= 0 && currentPrice - fvg.top <= proximityThreshold;
+      const isBelowNear = fvg.bottom - currentPrice >= 0 && fvg.bottom - currentPrice <= proximityThreshold;
+
+      if (isInside || isAboveNear || isBelowNear) {
+        const sl = fvg.top + (fvg.top - fvg.bottom) * 0.5;
+        const tp = findNextTarget(currentPrice, 'short', fvgs, liquidity, pd);
+        const rr = calculateRR(currentPrice, sl, tp);
+
+        if (sl > currentPrice && tp < currentPrice && rr >= 1.0) {
+          const conf = evaluateConfluence('short', { fvg, pd, inKillzone, volume, liquidity, candles: closedCandles, secPatterns });
+          signals.push({
+            type: 'short',
+            entry: currentPrice,
+            sl,
+            tp,
+            rr: rr.toFixed(2),
+            confidence: conf.level,
+            confluences: conf.details,
+            reason: buildReason('short', 'fvg', fvg, pd, gate, structure, inKillzone, conf),
+            time: currentCandle.time,
+            timeframe
+          });
+        }
+      }
+    }
+
+    // 3. Bearish Liquidity Sweep (buy-side liquidity swept + closed back below)
+    const recentHighSweep = detectLiquiditySweep(closedCandles, liquidity, 'high');
+    if (recentHighSweep) {
+      const sl = recentHighSweep.sweepHigh + Math.max(recentHighSweep.sweepHigh - currentPrice, currentPrice * 0.001) * 0.15;
+      const tp = findNextTarget(currentPrice, 'short', fvgs, liquidity, pd);
+      const rr = calculateRR(currentPrice, sl, tp);
+
+      if (sl > currentPrice && tp < currentPrice && rr >= 1.0) {
+        const conf = evaluateConfluence('short', { sweep: true, pd, inKillzone, volume, liquidity, candles: closedCandles, secPatterns });
+        signals.push({
+          type: 'short',
+          entry: currentPrice,
+          sl,
+          tp,
+          rr: rr.toFixed(2),
+          confidence: conf.level,
+          confluences: conf.details,
+          reason: buildReason('short', 'sweep', recentHighSweep, pd, gate, structure, inKillzone, conf),
+          time: currentCandle.time,
+          timeframe
+        });
+      }
+    }
+
+    // 4. Confirmed Closed-Body Bearish BOS/CHoCH + Premium Zone
+    const lastBearishBreak = [...(structure.bos || []), ...(structure.choch || [])]
+      .filter(b => b.type.includes('bearish') && b.confirmed !== false)
+      .sort((a, b) => b.index - a.index)[0];
+
+    if (lastBearishBreak && pd && pd.position === 'premium' && lastBearishBreak.index >= closedLen - 15) {
+      const swingHigh = findRecentSwingHigh(closedCandles, 12);
+      const sl = swingHigh + Math.max(swingHigh - currentPrice, currentPrice * 0.001) * 0.1;
+      const tp = findNextTarget(currentPrice, 'short', fvgs, liquidity, pd);
+      const rr = calculateRR(currentPrice, sl, tp);
+
+      if (sl > currentPrice && tp < currentPrice && rr >= 1.0) {
+        const conf = evaluateConfluence('short', { bosBreak: lastBearishBreak, pd, inKillzone, volume, liquidity, candles: closedCandles, secPatterns });
+        signals.push({
+          type: 'short',
+          entry: currentPrice,
+          sl,
+          tp,
+          rr: rr.toFixed(2),
+          confidence: conf.level,
+          confluences: conf.details,
+          reason: buildReason('short', 'structure_break', lastBearishBreak, pd, gate, structure, inKillzone, conf),
+          time: currentCandle.time,
+          timeframe
+        });
+      }
+    }
+  }
+
   return deduplicateSignals(signals);
 }
 
-function hasRecentBullishChoch(structure) {
-  if (!structure.choch || structure.choch.length === 0) return false;
-  const last = structure.choch[structure.choch.length - 1];
-  return last.type.includes('bullish');
-}
+function evaluateConfluence(direction, opts) {
+  const { ob, fvg, sweep, bosBreak, pd, inKillzone, volume, liquidity, candles, secPatterns } = opts;
+  let score = 0;
+  const details = [
+    `Tendencia ${direction === 'long' ? 'Alcista' : 'Bajista'} (Filtro OK)`,
+    `Volumen ${direction === 'long' ? 'Comprador' : 'Vendedor'} (Filtro OK)`
+  ];
 
-function hasRecentBearishChoch(structure) {
-  if (!structure.choch || structure.choch.length === 0) return false;
-  const last = structure.choch[structure.choch.length - 1];
-  return last.type.includes('bearish');
+  // Primary POI quality
+  if (ob) {
+    score += ob.strength === 'strong' ? 2 : 1;
+    details.push(`OB ${ob.strength}`);
+  }
+  if (fvg) {
+    score += 1;
+    details.push('FVG activo');
+  }
+  if (sweep) {
+    score += 2;
+    details.push('Barrido de liquidez');
+  }
+  if (bosBreak) {
+    score += 1;
+    details.push(bosBreak.type.includes('choch') ? 'CHoCH confirmado (cierre)' : 'BOS confirmado');
+  }
+
+  // Dealing range alignment
+  if (pd) {
+    if (direction === 'long' && pd.position === 'discount') {
+      score += 2;
+      details.push('Zona Descuento');
+    } else if (direction === 'short' && pd.position === 'premium') {
+      score += 2;
+      details.push('Zona Premium');
+    }
+  }
+
+  // Killzone active
+  if (inKillzone) {
+    score += 1;
+    details.push('⚡ En Killzone');
+  }
+
+  // Relative volume expansion
+  if (volume && volume.isHighVolume) {
+    score += 1;
+    details.push('Expansión Vol. Relativo');
+  }
+
+  // Nearby liquidity sweep confirmation (when primary trigger was OB/FVG)
+  if (!sweep && detectLiquiditySweep(candles, liquidity, direction === 'long' ? 'low' : 'high')) {
+    score += 1;
+    details.push('Liquidez previa barrida');
+  }
+
+  // Secondary Confluence ONLY: Candlestick patterns & Chartist figures
+  if (secPatterns && secPatterns.bonusScore > 0) {
+    score += secPatterns.bonusScore;
+    details.push(...secPatterns.labels);
+  }
+
+  let level = 'low';
+  if (score >= 5) level = 'high';
+  else if (score >= 3) level = 'medium';
+
+  return { score, level, details };
 }
 
 function findRecentSwingLow(candles, lookback) {
@@ -167,20 +435,8 @@ function findRecentSwingHigh(candles, lookback) {
   return highest;
 }
 
-function getHTFTrend(htfAnalysis) {
-  const trend1d = htfAnalysis['1d'] && htfAnalysis['1d'].structure ? htfAnalysis['1d'].structure.trend : 'neutral';
-  const trend4h = htfAnalysis['4h'] && htfAnalysis['4h'].structure ? htfAnalysis['4h'].structure.trend : 'neutral';
-
-  // If both agree, strong signal
-  if (trend1d === trend4h) return trend1d;
-
-  // If they disagree, use 4h as it's more reactive
-  // But mark as the 4h trend (allows both directions with lower confidence)
-  return trend4h;
-}
-
 function findNextTarget(price, direction, fvgs, liquidity, pd) {
-  let targets = [];
+  const targets = [];
 
   if (direction === 'long') {
     for (const fvg of fvgs.filter(f => f.type === 'fvg_bearish' && f.bottom > price)) {
@@ -190,7 +446,6 @@ function findNextTarget(price, direction, fvgs, liquidity, pd) {
       targets.push(liq.price);
     }
     if (pd && pd.rangeHigh > price) targets.push(pd.rangeHigh);
-    // Always add a 1% target as minimum
     targets.push(price * 1.01);
   } else {
     for (const fvg of fvgs.filter(f => f.type === 'fvg_bullish' && f.top < price)) {
@@ -200,14 +455,11 @@ function findNextTarget(price, direction, fvgs, liquidity, pd) {
       targets.push(liq.price);
     }
     if (pd && pd.rangeLow < price) targets.push(pd.rangeLow);
-    // Always add a 1% target as minimum
     targets.push(price * 0.99);
   }
 
-  // Sort and pick the best target (not too close, not too far)
-  targets.sort((a, b) => direction === 'long' ? a - b : b - a);
+  targets.sort((a, b) => (direction === 'long' ? a - b : b - a));
 
-  // Filter out targets that are too close (< 0.3% away)
   const minDistance = price * 0.003;
   const validTargets = targets.filter(t => Math.abs(t - price) >= minDistance);
 
@@ -220,72 +472,34 @@ function calculateRR(entry, sl, tp) {
   return risk > 0 ? reward / risk : 0;
 }
 
-function getConfidence(ob, pd, htfTrend, direction, inKillzone, volume) {
-  let score = 0;
-
-  // HTF alignment
-  if ((direction === 'long' && htfTrend === 'bullish') ||
-      (direction === 'short' && htfTrend === 'bearish')) {
-    score += 2;
-  }
-
-  // OB strength
-  if (ob) {
-    if (ob.strength === 'strong') score += 2;
-    else if (ob.strength === 'moderate') score += 1;
-  }
-
-  // Premium/Discount alignment
-  if (pd) {
-    if (direction === 'long' && pd.position === 'discount') score += 2;
-    if (direction === 'short' && pd.position === 'premium') score += 2;
-  }
-
-  // Killzone bonus
-  if (inKillzone) score += 1;
-
-  // Volume confirmation
-  if (volume && volume.isHighVolume) score += 1;
-
-  if (score >= 5) return 'high';
-  if (score >= 3) return 'medium';
-  return 'low';
-}
-
-function buildReason(direction, trigger, zone, pd, htfTrend, structure, inKillzone) {
+function buildReason(direction, trigger, zone, pd, gate, structure, inKillzone, conf) {
   const dir = direction === 'long' ? 'Long' : 'Short';
-  const trendText = htfTrend === 'bullish' ? 'alcista' : htfTrend === 'bearish' ? 'bajista' : 'neutral';
-  const pdText = pd ? (pd.position === 'premium' ? 'premium' : pd.position === 'discount' ? 'descuento' : 'equilibrio') : 'N/A';
+  const dirAdj = direction === 'long' ? 'alcista' : 'bajista';
+  const pdText = pd ? (pd.position === 'premium' ? 'Premium' : pd.position === 'discount' ? 'Descuento' : 'Equilibrio') : 'N/A';
 
   let reason = `${dir}: `;
-
   if (trigger === 'order_block') {
-    reason += `Precio en/cerca de Order Block ${direction === 'long' ? 'alcista' : 'bajista'} (${formatPrice(zone.bottom)} - ${formatPrice(zone.top)}). `;
+    reason += `Order Block ${dirAdj} (${formatPrice(zone.bottom)} - ${formatPrice(zone.top)}). `;
   } else if (trigger === 'fvg') {
-    reason += `Precio en/cerca de FVG ${direction === 'long' ? 'alcista' : 'bajista'} (${formatPrice(zone.bottom)} - ${formatPrice(zone.top)}). `;
+    reason += `FVG ${dirAdj} (${formatPrice(zone.bottom)} - ${formatPrice(zone.top)}). `;
+  } else if (trigger === 'sweep') {
+    const lvl = direction === 'long' ? zone.sweepLow : zone.sweepHigh;
+    reason += `Liquidity Sweep en ${formatPrice(lvl)} con cierre de rechazo. `;
+  } else if (trigger === 'structure_break') {
+    reason += `${zone.type.includes('choch') ? 'CHoCH' : 'BOS'} ${dirAdj} confirmado al cierre en ${formatPrice(zone.price)}. `;
   }
 
-  reason += `HTF: ${trendText}. Zona: ${pdText}. `;
-
-  if (inKillzone) {
-    reason += '⚡ En Killzone. ';
-  }
-
-  if (structure.choch.length > 0) {
-    const lastChoch = structure.choch[structure.choch.length - 1];
-    reason += `CHoCH: ${lastChoch.type.includes('bullish') ? 'alcista' : 'bajista'} en ${formatPrice(lastChoch.price)}.`;
-  }
-
+  reason += `Zona: ${pdText}. Confluencias (${conf.score}): ${conf.details.join(' • ')}.`;
   return reason;
 }
 
-function detectLiquiditySweep(candles, liquidity, type) {
-  const lookback = 8; // Increased lookback
-  const recent = candles.slice(-lookback);
+function detectLiquiditySweep(closedCandles, liquidity, type) {
+  if (!closedCandles || closedCandles.length < 3 || !liquidity) return null;
+  const recent = closedCandles.slice(-8);
 
   if (type === 'low') {
     for (const liq of liquidity.filter(l => l.type.includes('low'))) {
-      for (let i = 0; i < recent.length - 1; i++) {
+      for (let i = 0; i < recent.length; i++) {
         if (recent[i].low < liq.price && recent[i].close > liq.price) {
           return { sweepLow: recent[i].low, liquidityPrice: liq.price };
         }
@@ -293,7 +507,7 @@ function detectLiquiditySweep(candles, liquidity, type) {
     }
   } else {
     for (const liq of liquidity.filter(l => l.type.includes('high'))) {
-      for (let i = 0; i < recent.length - 1; i++) {
+      for (let i = 0; i < recent.length; i++) {
         if (recent[i].high > liq.price && recent[i].close < liq.price) {
           return { sweepHigh: recent[i].high, liquidityPrice: liq.price };
         }
@@ -305,7 +519,7 @@ function detectLiquiditySweep(candles, liquidity, type) {
 }
 
 function formatPrice(price) {
-  return price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function deduplicateSignals(signals) {
@@ -332,4 +546,4 @@ function deduplicateSignals(signals) {
   });
 }
 
-module.exports = { generateSignals };
+module.exports = { generateSignals, getDirectionalGate, resolvePrimaryTrend };

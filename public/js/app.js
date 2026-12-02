@@ -32,7 +32,8 @@
   let _tickerInitialized = false;
 
   const TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h', '1d'];
-  const MAX_CANDLES = 500;
+  const MAX_CANDLES = 1000;
+  const _lastIntrabarAnalysis = {};
 
   function init() {
     // Diego Bypass Backdoor (MVP Skip)
@@ -154,17 +155,33 @@
   }
 
   async function loadAllData() {
-    for (const tf of TIMEFRAMES) {
+    await Promise.all(TIMEFRAMES.map(async (tf) => {
       try {
         const resp = await fetch(`https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${tf}&limit=${MAX_CANDLES}`);
         const data = await resp.json();
-        candleData[tf] = data.map(k => ({ time: Math.floor(k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] }));
-      } catch (e) { candleData[tf] = []; }
-    }
+        const nowMs = Date.now();
+        candleData[tf] = Array.isArray(data)
+          ? data.map(k => ({
+              time: Math.floor(k[0] / 1000),
+              open: +k[1],
+              high: +k[2],
+              low: +k[3],
+              close: +k[4],
+              volume: +k[5],
+              closed: Number(k[6]) <= nowMs
+            }))
+          : [];
+      } catch (e) {
+        candleData[tf] = [];
+      }
+    }));
 
     for (const tf of ['4h', '1d']) {
       if (candleData[tf] && candleData[tf].length > 50) {
-        htfAnalysis[tf] = { structure: SMC.analyzeStructure(candleData[tf]) };
+        htfAnalysis[tf] = {
+          structure: SMC.analyzeStructure(candleData[tf]),
+          volume: SMC.analyzeVolume(candleData[tf])
+        };
       }
     }
 
@@ -328,7 +345,14 @@
     const candles = candleData[tf];
     if (!candles || candles.length === 0) return;
     candleSeries.setData(candles);
-    chart.timeScale().fitContent();
+    if (candles.length > 200) {
+      chart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, candles.length - 180),
+        to: candles.length + 6
+      });
+    } else {
+      chart.timeScale().fitContent();
+    }
     updatePriceDisplay(candles[candles.length - 1]);
     runAnalysis(tf);
   }
@@ -365,36 +389,65 @@
       if (!msg.data || !msg.data.k) return;
       const k = msg.data.k;
       const tf = k.i;
-      const candle = { time: Math.floor(k.t / 1000), open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v };
+      const candle = {
+        time: Math.floor(k.t / 1000),
+        open: +k.o,
+        high: +k.h,
+        low: +k.l,
+        close: +k.c,
+        volume: +k.v,
+        closed: Boolean(k.x)
+      };
 
       const candles = candleData[tf];
       if (!candles) return;
 
+      let isNewBar = false;
       if (candles.length > 0 && candles[candles.length - 1].time === candle.time) {
         candles[candles.length - 1] = candle;
       } else {
+        if (candles.length > 0) {
+          candles[candles.length - 1].closed = true;
+        }
         candles.push(candle);
         if (candles.length > MAX_CANDLES) candles.shift();
+        isNewBar = true;
       }
 
-      if (tf === '4h' || tf === '1d') {
-        if (candles.length > 50) htfAnalysis[tf] = { structure: SMC.analyzeStructure(candles) };
+      const nowMs = Date.now();
+      const shouldRunAnalysis =
+        candle.closed ||
+        isNewBar ||
+        !_lastIntrabarAnalysis[tf] ||
+        nowMs - _lastIntrabarAnalysis[tf] >= 2000;
+
+      if ((tf === '4h' || tf === '1d') && (candle.closed || isNewBar)) {
+        if (candles.length > 50) {
+          htfAnalysis[tf] = {
+            structure: SMC.analyzeStructure(candles),
+            volume: SMC.analyzeVolume(candles)
+          };
+        }
       }
 
       if (tf === currentTimeframe) {
         candleSeries.update(candle);
         updatePriceDisplay(candle);
-        runAnalysis(tf);
+        if (shouldRunAnalysis) {
+          _lastIntrabarAnalysis[tf] = nowMs;
+          runAnalysis(tf);
+        }
       }
 
-      // Always run 15m analysis for signal generation (priority TF)
-      if (tf !== currentTimeframe && tf === '15m') {
+      // Run 15m analysis for signal generation on bar close or throttled interval
+      if (tf !== currentTimeframe && tf === '15m' && shouldRunAnalysis) {
+        _lastIntrabarAnalysis['15m'] = nowMs;
         runAnalysis('15m');
       }
 
-      SignalTracker.updateWithPrice(candle.close);
-      renderTracker();
-      renderMyTrades();
+      if (SignalTracker.updateWithPrice(candle.close) || candle.closed || isNewBar) {
+        renderTracker();
+      }
     };
 
     binanceWs.onerror = (err) => {
@@ -424,8 +477,35 @@
         const data = await resp.json();
         if (!data || data.length === 0) return;
 
+        const nowMs = Date.now();
+        if (data.length >= 2) {
+          const prevRaw = data[data.length - 2];
+          const prevCandle = {
+            time: Math.floor(prevRaw[0] / 1000),
+            open: +prevRaw[1],
+            high: +prevRaw[2],
+            low: +prevRaw[3],
+            close: +prevRaw[4],
+            volume: +prevRaw[5],
+            closed: Number(prevRaw[6]) <= nowMs
+          };
+          const candlesArr = candleData[currentTimeframe];
+          if (candlesArr && candlesArr.length > 0) {
+            const matchIdx = candlesArr.findIndex(c => c.time === prevCandle.time);
+            if (matchIdx !== -1) candlesArr[matchIdx] = prevCandle;
+          }
+        }
+
         const latest = data[data.length - 1];
-        const candle = { time: Math.floor(latest[0] / 1000), open: +latest[1], high: +latest[2], low: +latest[3], close: +latest[4], volume: +latest[5] };
+        const candle = {
+          time: Math.floor(latest[0] / 1000),
+          open: +latest[1],
+          high: +latest[2],
+          low: +latest[3],
+          close: +latest[4],
+          volume: +latest[5],
+          closed: Number(latest[6]) <= nowMs
+        };
 
         const candles = candleData[currentTimeframe];
         if (!candles) return;
@@ -433,6 +513,7 @@
         if (candles.length > 0 && candles[candles.length - 1].time === candle.time) {
           candles[candles.length - 1] = candle;
         } else {
+          if (candles.length > 0) candles[candles.length - 1].closed = true;
           candles.push(candle);
           if (candles.length > MAX_CANDLES) candles.shift();
         }
@@ -458,17 +539,36 @@
     const pd = SMC.calculatePremiumDiscount(candles, structure);
     const volume = SMC.analyzeVolume(candles);
     const session = SMC.getCurrentSession();
+    const patterns = SMC.detectPatterns(candles, structure);
 
     const t4h = htfAnalysis['4h'] ? htfAnalysis['4h'].structure.trend : 'neutral';
     const t1d = htfAnalysis['1d'] ? htfAnalysis['1d'].structure.trend : 'neutral';
     const htfTrend = t4h === t1d ? t4h : t4h;
 
-    const signals = SMC.generateICTSignals(candles, structure, obs, fvgs, liquidity, pd, htfTrend, candleData['5m'] || candleData['1m']);
+    const signals = SMC.generateICTSignals(
+      candles,
+      structure,
+      obs,
+      fvgs,
+      liquidity,
+      pd,
+      htfTrend,
+      candleData['5m'] || candleData['1m'],
+      volume,
+      htfAnalysis,
+      patterns
+    );
 
-    // If outside killzone, show status message
-    if (signals.outsideKZ) {
+    // Show status message when no tracked signals are active
+    if (SignalTracker.getActive().length === 0) {
       const sc = document.getElementById('signalsList');
-      sc.innerHTML = `<div class="no-signals" style="color:#d29922">⏰ ${signals.killzoneStatus}<br><small style="color:#484f58">${signals.nextKZ || ''}</small></div>`;
+      if (sc) {
+        if (signals.outsideKZ) {
+          sc.innerHTML = `<div class="no-signals" style="color:#d29922">⏰ ${signals.killzoneStatus}<br><small style="color:#484f58">${signals.nextKZ || ''}</small></div>`;
+        } else if (signals.filterBlocked && signals.filterReason) {
+          sc.innerHTML = `<div class="no-signals" style="color:#8b949e">🛡️ ${signals.filterReason}</div>`;
+        }
+      }
     }
 
     const refinedSignals = [];
@@ -554,9 +654,10 @@
       }
     }
 
-    // CHoCH markers & lines
+    // CHoCH markers & lines (Strictly confirmed closed-candle body breaks only)
     if (activeToggles.choch) {
-      for (const c of (structure.choch || []).slice(-4)) {
+      const confirmedChochs = (structure.choch || []).filter(c => c.confirmed !== false).slice(-4);
+      for (const c of confirmedChochs) {
         const endIdx = typeof c.index === 'number' ? Math.min(candles.length - 1, c.index + 8) : candles.length - 1;
         const endTime = candles[endIdx].time;
         const line = drawBoundedLine(c.time, endTime, c.price, '#ffa726', 2, 2, 'CHoCH');
@@ -599,9 +700,8 @@
       }
     }
 
-    // KILLZONES - Shaded background areas for London Open, NY Open, London Close
-    if (activeToggles.kz) {
-      // ICT Killzone definitions in UTC hours
+    // KILLZONES - Shaded background areas for intraday timeframes (capped for 60fps smoothness on 1,000 candles)
+    if (activeToggles.kz && currentTimeframe !== '4h' && currentTimeframe !== '1d') {
       const KZ_DEFS = [
         { startUTC: 0,  endUTC: 6,  label: 'Asian KZ',     color: 'rgba(0,188,212,0.06)',  borderColor: 'rgba(0,188,212,0.35)',  markerColor: '#00bcd4' },
         { startUTC: 7,  endUTC: 10, label: 'London Open',  color: 'rgba(33,150,243,0.06)', borderColor: 'rgba(33,150,243,0.35)', markerColor: '#2196f3' },
@@ -609,11 +709,10 @@
         { startUTC: 15, endUTC: 17, label: 'London Close', color: 'rgba(171,71,188,0.06)', borderColor: 'rgba(171,71,188,0.35)', markerColor: '#ab47bc' }
       ];
 
-      // Group candles by UTC day and find KZ ranges in the visible data
       const kzWindows = [];
-      let prevDayKey = null;
+      const kzScanStart = Math.max(0, candles.length - 240);
 
-      for (let i = 0; i < candles.length - 1; i++) {
+      for (let i = kzScanStart; i < candles.length - 1; i++) {
         const c = candles[i];
         const date = new Date(c.time * 1000);
         const utcH = date.getUTCHours();
@@ -621,10 +720,8 @@
 
         for (const kzDef of KZ_DEFS) {
           if (utcH >= kzDef.startUTC && utcH < kzDef.endUTC) {
-            // Check if we already opened this window
             const existing = kzWindows.find(w => w.label === kzDef.label && w.dayKey === dayKey);
             if (!existing) {
-              // Find the candle that starts and ends this killzone block
               let startTime = c.time;
               let endTime   = c.time;
               for (let j = i; j < candles.length; j++) {
@@ -633,23 +730,20 @@
                 if (d2.getUTCHours() < kzDef.startUTC || d2.getUTCHours() >= kzDef.endUTC) break;
                 endTime = candles[j].time;
               }
-              kzWindows.push({ ...kzDef, dayKey, startTime, endTime });
+              if (endTime > startTime) {
+                kzWindows.push({ ...kzDef, dayKey, startTime, endTime });
+              }
             }
           }
         }
       }
 
-      // Draw each killzone window as a background shaded area using a thin line series trick
-      // We use addHistogramSeries positioned well outside price to mimic background via markers
-      // Better approach: draw two vertical price lines per window + label marker
-      for (const w of kzWindows) {
-        // Top & bottom reference lines at approximate price range
-        const priceRange = candles.slice(-100);
-        const pHigh = Math.max(...priceRange.map(c => c.high));
-        const pLow  = Math.min(...priceRange.map(c => c.low));
-        const pad   = (pHigh - pLow) * 0.05;
+      const priceRange = candles.slice(-150);
+      const pHigh = Math.max(...priceRange.map(c => c.high));
+      const pLow  = Math.min(...priceRange.map(c => c.low));
+      const pad   = (pHigh - pLow) * 0.05;
 
-        // Draw top shading line
+      for (const w of kzWindows.slice(-12)) {
         const kzSeries = chart.addLineSeries({
           color: w.borderColor,
           lineWidth: 1,
@@ -664,7 +758,6 @@
         ]);
         drawnObjects.kz.push(kzSeries);
 
-        // Draw bottom shading line
         const kzSeriesBot = chart.addLineSeries({
           color: w.borderColor,
           lineWidth: 1,
@@ -679,7 +772,6 @@
         ]);
         drawnObjects.kz.push(kzSeriesBot);
 
-        // Add a marker at the start of the killzone
         markers.push({
           time: w.startTime,
           position: 'aboveBar',
@@ -783,7 +875,7 @@
     document.getElementById('bosCount').textContent = (structure.bos || []).length + (structure.choch || []).length;
 
     // Feed the SMC Diagnostic Ticker with fresh market data
-    updateTickerState(structure, obs, fvgs, liquidity, pd, signals, volume, session, htfTrend);
+    updateTickerState(structure, obs, fvgs, liquidity, pd, signals, volume, session, htfTrend, ictData);
     rotateTicker();
   }
 
@@ -828,7 +920,7 @@
         const feasibleClass = s.feasible ? 'feasible-yes' : 'feasible-no';
         const feasibleIcon = s.feasible ? '✅' : '⛔';
 
-        // Calculate visual progress to TP vs SL
+        // Calculate visual progress to TP vs SL (supports both LONG and SHORT)
         let progressPct = 50;
         let isMovingToTP = true;
         if (currentBtcPrice > 0) {
@@ -840,6 +932,16 @@
             } else {
               const totalDist = s.entry - s.sl;
               progressPct = totalDist > 0 ? Math.min(100, Math.max(10, ((s.entry - currentBtcPrice) / totalDist) * 100)) : 50;
+              isMovingToTP = false;
+            }
+          } else {
+            if (currentBtcPrice <= s.entry) {
+              const totalDist = s.entry - s.tp;
+              progressPct = totalDist > 0 ? Math.min(100, Math.max(10, ((s.entry - currentBtcPrice) / totalDist) * 100)) : 50;
+              isMovingToTP = true;
+            } else {
+              const totalDist = s.sl - s.entry;
+              progressPct = totalDist > 0 ? Math.min(100, Math.max(10, ((currentBtcPrice - s.entry) / totalDist) * 100)) : 50;
               isMovingToTP = false;
             }
           }
@@ -1416,10 +1518,12 @@
   /**
    * Called by updatePanel() each analysis cycle to feed fresh data into the ticker state.
    */
-  function updateTickerState(structure, obs, fvgs, liquidity, pd, signals, volume, session, htfTrend) {
+  function updateTickerState(structure, obs, fvgs, liquidity, pd, signals, volume, session, htfTrend, ictData) {
     const htf4h = htfAnalysis['4h'] ? htfAnalysis['4h'].structure.trend : 'neutral';
     const htf1d = htfAnalysis['1d'] ? htfAnalysis['1d'].structure.trend : 'neutral';
     const ictKZ = SMC.getICTKillzone ? SMC.getICTKillzone() : { isActive: false, killzone: '' };
+    const gate = ictData && ictData.gate ? ictData.gate : null;
+    const patterns = ictData && ictData.patterns ? ictData.patterns : null;
 
     // Dominant OB type (look at most recent one)
     const recentOB  = obs && obs.length > 0 ? obs[obs.length - 1] : null;
@@ -1427,6 +1531,9 @@
     const recentBOS = structure && structure.bos && structure.bos.length > 0 ? structure.bos[structure.bos.length - 1] : null;
     const recentCHoCH = structure && structure.choch && structure.choch.length > 0 ? structure.choch[structure.choch.length - 1] : null;
     const activeSignals = SignalTracker ? SignalTracker.getActive() : [];
+    const patternLabels = patterns
+      ? [...(patterns.candlePatterns || []), ...(patterns.chartPatterns || [])].map(p => p.label)
+      : [];
 
     _tickerState = {
       trend:           structure ? structure.trend : 'neutral',
@@ -1447,7 +1554,12 @@
       chochType:       recentCHoCH ? (recentCHoCH.type && recentCHoCH.type.includes('bullish') ? 'bullish' : 'bearish') : '',
       volHigh:         volume ? volume.isHighVolume : false,
       volTrend:        volume ? volume.volumeTrend : 'stable',
+      volBias:         volume && volume.pressure ? volume.pressure.bias : 'neutral',
       buyPressure:     volume ? volume.pressure.buyPercent : 50,
+      gateAllowLong:   gate ? gate.allowLong : false,
+      gateAllowShort:  gate ? gate.allowShort : false,
+      gateBlockReason: gate ? gate.blockReason : null,
+      patternLabels,
       signalCount:     activeSignals.length,
       signalType:      activeSignals.length > 0 ? activeSignals[0].type : '',
       signalConfidence: activeSignals.length > 0 ? (activeSignals[0].confidence || '').toUpperCase() : '',
@@ -1690,6 +1802,32 @@
         icon: '◎',
         message: `${s.liqCount} zonas de liquidez activas con volumen alto — posible barrido institucional en curso. No perseguir rupturas, esperar reacción confirmada.`,
         score
+      });
+    }
+
+    // Hard Filter directional gate diagnostic
+    if (s.gateAllowShort && !s.gateAllowLong) {
+      const patInfo = s.patternLabels && s.patternLabels.length > 0 ? ` | Confluencia sec.: ${s.patternLabels.join(', ')}` : '';
+      messages.push({
+        type: 'neutral', category: 'FILTRO SHORT ACTIVO',
+        icon: '🛡️',
+        message: `Filtro Prioritario (1.000 velas): Tendencia Bajista + Volumen Vendedor (${(100 - parseFloat(s.buyPressure || 50)).toFixed(1)}%). Señales LONG prohibidas — buscando entradas SHORT.${patInfo}`,
+        score
+      });
+    } else if (s.gateAllowLong && !s.gateAllowShort) {
+      const patInfo = s.patternLabels && s.patternLabels.length > 0 ? ` | Confluencia sec.: ${s.patternLabels.join(', ')}` : '';
+      messages.push({
+        type: 'neutral', category: 'FILTRO LONG ACTIVO',
+        icon: '🛡️',
+        message: `Filtro Prioritario (1.000 velas): Tendencia Alcista + Volumen Comprador (${s.buyPressure}%). Señales SHORT prohibidas — buscando entradas LONG.${patInfo}`,
+        score
+      });
+    } else if (s.gateBlockReason) {
+      messages.push({
+        type: 'warning', category: 'FILTRO BLOQUEADO',
+        icon: '🛡️',
+        message: s.gateBlockReason,
+        score: 0
       });
     }
 

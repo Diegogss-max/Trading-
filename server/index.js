@@ -13,6 +13,7 @@ const { generateSignals } = require('./smc/signals');
 const { getCurrentSession, getSessionForTime } = require('./smc/sessions');
 const { analyzeDisplacement, analyzeRangeDisplacement } = require('./smc/displacement');
 const { analyzeVolume, getVolumeAtIndex } = require('./smc/volume');
+const { detectPatterns } = require('./smc/patterns');
 const { SignalHistory } = require('./signalHistory');
 const { TradeSimulator } = require('./simulator');
 const { getMacroNews } = require('./news');
@@ -104,7 +105,7 @@ const PORT = process.env.PORT || 3000;
 // Store candle data per timeframe
 const candleData = {};
 const TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h', '1d'];
-const MAX_CANDLES = 500;
+const MAX_CANDLES = 1000;
 
 // Store higher timeframe analysis for context
 let htfAnalysis = { '4h': null, '1d': null };
@@ -138,8 +139,9 @@ function updateHTFAnalysis() {
       const fvgs = detectFVG(candleData[tf]);
       const liquidity = detectLiquidity(candleData[tf], structure);
       const pd = calculatePremiumDiscount(candleData[tf], structure);
+      const volume = analyzeVolume(candleData[tf]);
 
-      htfAnalysis[tf] = { structure, obs, fvgs, liquidity, pd };
+      htfAnalysis[tf] = { structure, obs, fvgs, liquidity, pd, volume };
     }
   }
 }
@@ -155,6 +157,7 @@ function performAnalysis(timeframe) {
   const pd = calculatePremiumDiscount(candles, structure);
   const session = getCurrentSession();
   const volume = analyzeVolume(candles);
+  const patterns = detectPatterns(candles, structure);
 
   const signals = generateSignals(candles, {
     structure,
@@ -165,13 +168,14 @@ function performAnalysis(timeframe) {
     htfAnalysis,
     timeframe,
     session,
-    volume
+    volume,
+    patterns
   });
 
   // Multi-timeframe summary
   const mtfSummary = getMTFSummary();
 
-  return { structure, obs, fvgs, liquidity, pd, signals, session, volume, mtfSummary };
+  return { structure, obs, fvgs, liquidity, pd, signals, session, volume, patterns, mtfSummary };
 }
 
 function getMTFSummary() {
@@ -328,6 +332,9 @@ async function startStreaming() {
       if (candles.length > 0 && candles[candles.length - 1].time === candle.time) {
         candles[candles.length - 1] = candle;
       } else {
+        if (candles.length > 0) {
+          candles[candles.length - 1].closed = true;
+        }
         candles.push(candle);
         if (candles.length > MAX_CANDLES) {
           candles.shift();

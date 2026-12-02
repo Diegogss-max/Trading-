@@ -6,8 +6,11 @@
 
 function detectFVG(candles) {
   const fvgs = [];
+  const confirmedLen = (candles.length > 0 && candles[candles.length - 1].closed === false)
+    ? candles.length - 1
+    : candles.length;
 
-  for (let i = 2; i < candles.length; i++) {
+  for (let i = 2; i < confirmedLen; i++) {
     const candle1 = candles[i - 2];
     const candle2 = candles[i - 1]; // impulse candle
     const candle3 = candles[i];

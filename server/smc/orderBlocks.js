@@ -70,13 +70,14 @@ function isOBMitigated(candles, obIndex, type) {
   const ob = candles[obIndex];
 
   for (let i = obIndex + 2; i < candles.length; i++) {
+    if (candles[i].closed === false) continue;
     if (type === 'bullish') {
-      // Bullish OB is mitigated when price returns and closes below it
+      // Bullish OB is mitigated when a closed candle closes below it
       if (candles[i].close < ob.low) {
         return true;
       }
     } else {
-      // Bearish OB is mitigated when price returns and closes above it
+      // Bearish OB is mitigated when a closed candle closes above it
       if (candles[i].close > ob.high) {
         return true;
       }

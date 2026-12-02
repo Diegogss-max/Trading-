@@ -1754,6 +1754,15 @@ body {
   color: var(--accent-green);
 }
 
+.badge-type-short {
+  font-weight: 800;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 12px;
+  background: var(--glow-red);
+  color: var(--accent-red);
+}
+
 /* ===== ADVANCED TRADE ACTIONS ===== */
 .btn-action-market {
   background: rgba(33, 150, 243, 0.12);

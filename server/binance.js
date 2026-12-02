@@ -8,10 +8,11 @@ class BinanceClient {
     this.wsConnections = [];
   }
 
-  // Fetch historical klines
-  getKlines(symbol, interval, limit = 500) {
+  // Fetch historical klines (max 1000 per Binance API)
+  getKlines(symbol, interval, limit = 1000) {
+    const safeLimit = Math.min(Math.max(1, limit), 1000);
     return new Promise((resolve, reject) => {
-      const url = `${this.baseUrl}/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`;
+      const url = `${this.baseUrl}/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=${safeLimit}`;
 
       https.get(url, (res) => {
         let data = '';
@@ -23,13 +24,15 @@ class BinanceClient {
               reject(new Error(klines.msg));
               return;
             }
+            const nowMs = Date.now();
             const candles = klines.map((k) => ({
               time: Math.floor(k[0] / 1000),
               open: parseFloat(k[1]),
               high: parseFloat(k[2]),
               low: parseFloat(k[3]),
               close: parseFloat(k[4]),
-              volume: parseFloat(k[5])
+              volume: parseFloat(k[5]),
+              closed: Number(k[6]) <= nowMs
             }));
             resolve(candles);
           } catch (err) {
