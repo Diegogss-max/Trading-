@@ -145,11 +145,27 @@
 
       const headerBtn = document.getElementById('academyHeaderBtn');
       const pill = document.getElementById('academyProgPill');
-      if (headerBtn && pill) {
+      if (headerBtn) {
         if (isCertified) {
           headerBtn.classList.add('certified');
-          headerBtn.innerHTML = '👑 Academia <span class="academy-prog-pill" id="academyProgPill">CERTIFICADO</span>';
-        } else {
+          headerBtn.title = 'Trader Institucional Certificado — Academia Superada';
+          headerBtn.innerHTML = `
+            <span class="prestige-seal" aria-label="Certificado">
+              <svg viewBox="0 0 28 28" width="22" height="22" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <linearGradient id="certGoldGrad" x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#fff7ba"/>
+                    <stop offset="45%" stop-color="#ffd700"/>
+                    <stop offset="100%" stop-color="#b8860b"/>
+                  </linearGradient>
+                </defs>
+                <path d="M14 1.8l3.1 2.1 3.7-.4 1.4 3.4 3.4 1.4-.4 3.7 2.1 3.1-2.1 3.1.4 3.7-3.4 1.4-1.4 3.4-3.7-.4L14 26.2l-3.1-2.1-3.7.4-1.4-3.4-3.4-1.4.4-3.7L.7 14l2.1-3.1-.4-3.7 3.4-1.4 1.4-3.4 3.7.4L14 1.8z" fill="rgba(255,215,0,0.16)" stroke="url(#certGoldGrad)" stroke-width="1.5"/>
+                <circle cx="14" cy="14" r="7.5" stroke="url(#certGoldGrad)" stroke-width="1" opacity="0.65"/>
+                <path d="M10.4 14.2l2.4 2.4 4.9-5.1" stroke="#fff4a3" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+          `;
+        } else if (pill) {
           pill.textContent = `${pct}%`;
         }
       }
@@ -788,6 +804,8 @@
 
     // Show status message when no tracked signals are active
     if (SignalTracker.getActive().length === 0) {
+      const hubSignalsBadge = document.getElementById('hubSignalsBadge');
+      if (hubSignalsBadge) hubSignalsBadge.style.display = 'none';
       const sc = document.getElementById('signalsList');
       if (sc) {
         if (signals.outsideKZ && !activeToggles.engineOrb) {
@@ -1325,6 +1343,17 @@
       return b.createdAt - a.createdAt;
     });
 
+    // Update Hub Signals badge counter cleanly
+    const hubSignalsBadge = document.getElementById('hubSignalsBadge');
+    if (hubSignalsBadge) {
+      if (allActive.length > 0) {
+        hubSignalsBadge.textContent = allActive.length;
+        hubSignalsBadge.style.display = 'inline-flex';
+      } else {
+        hubSignalsBadge.style.display = 'none';
+      }
+    }
+
     const sc = document.getElementById('signalsList');
     if (!sc) return;
 
@@ -1473,11 +1502,35 @@
       });
     });
 
-    // Market tabs
+    // Asset Dropdown & Market Tabs (BTC/USDT vs VOO ETF)
     const tabBtc = document.getElementById('tab-btc');
     const tabVoo = document.getElementById('tab-voo');
     const containerBtc = document.getElementById('chartContainer');
     const containerVoo = document.getElementById('vooChartContainer');
+    const assetDropdown = document.getElementById('assetDropdown');
+    const assetDropdownBtn = document.getElementById('assetDropdownBtn');
+    const activeAssetLabel = document.getElementById('activeAssetLabel');
+    const activeAssetTag = document.getElementById('activeAssetTag');
+    const activeAssetDot = document.getElementById('activeAssetDot');
+
+    if (assetDropdown && assetDropdownBtn) {
+      assetDropdownBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        assetDropdown.classList.toggle('open');
+      });
+      document.addEventListener('click', (e) => {
+        if (!assetDropdown.contains(e.target)) {
+          assetDropdown.classList.remove('open');
+        }
+      });
+    }
+
+    const syncAssetTrigger = (label, tag, dotClass) => {
+      if (activeAssetLabel) activeAssetLabel.textContent = label;
+      if (activeAssetTag) activeAssetTag.textContent = tag;
+      if (activeAssetDot) activeAssetDot.className = `asset-dot ${dotClass}`;
+      if (assetDropdown) assetDropdown.classList.remove('open');
+    };
 
     if (tabBtc && tabVoo) {
       tabBtc.addEventListener('click', () => {
@@ -1485,6 +1538,10 @@
         tabVoo.classList.remove('active');
         containerBtc.style.display = 'block';
         containerVoo.style.display = 'none';
+        syncAssetTrigger('BTC/USDT', 'SMC', 'btc');
+        if (chart && containerBtc) {
+          setTimeout(() => chart.applyOptions({ width: containerBtc.clientWidth, height: containerBtc.clientHeight }), 40);
+        }
       });
 
       tabVoo.addEventListener('click', () => {
@@ -1492,7 +1549,42 @@
         tabBtc.classList.remove('active');
         containerBtc.style.display = 'none';
         containerVoo.style.display = 'block';
+        syncAssetTrigger('VOO ETF', 'TV', 'voo');
         initTradingViewWidget();
+      });
+    }
+
+    // Right Hub Tabs (Señales | Mercado | Macro | Capas) & Sidebar Collapse
+    const hubTabsNav = document.getElementById('hubTabsNav');
+    if (hubTabsNav) {
+      const savedHubTab = localStorage.getItem('active_hub_tab');
+      const activateHubTab = (tabKey) => {
+        hubTabsNav.querySelectorAll('.hub-tab-btn').forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.hubTab === tabKey);
+        });
+        document.querySelectorAll('.hub-tab-pane').forEach(pane => {
+          pane.classList.toggle('active', pane.dataset.hubPane === tabKey);
+        });
+        localStorage.setItem('active_hub_tab', tabKey);
+      };
+      if (savedHubTab && document.querySelector(`.hub-tab-pane[data-hub-pane="${savedHubTab}"]`)) {
+        activateHubTab(savedHubTab);
+      }
+      hubTabsNav.querySelectorAll('.hub-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => activateHubTab(btn.dataset.hubTab));
+      });
+    }
+
+    const sidebarToggleBtn = document.getElementById('sidebarToggleBtn');
+    const panelSidebar = document.getElementById('panelSidebar');
+    if (sidebarToggleBtn && panelSidebar) {
+      sidebarToggleBtn.addEventListener('click', () => {
+        panelSidebar.classList.toggle('collapsed');
+        sidebarToggleBtn.classList.toggle('panel-hidden', panelSidebar.classList.contains('collapsed'));
+        setTimeout(() => {
+          const c = document.getElementById('chartContainer');
+          if (c && chart) chart.applyOptions({ width: c.clientWidth, height: c.clientHeight });
+        }, 280);
       });
     }
 
@@ -1653,27 +1745,27 @@
       });
     });
 
-    // Sound button toggle
+    // Sound button toggle (compact icon)
     const soundBtn = document.getElementById('soundToggleBtn');
     if (soundBtn) {
       const isMuted = localStorage.getItem('sound_muted') === 'true';
       if (isMuted) {
-        soundBtn.textContent = '🔇 Silencio';
+        soundBtn.textContent = '🔇';
         soundBtn.classList.add('muted');
       } else {
-        soundBtn.textContent = '🔊 Sonido';
+        soundBtn.textContent = '🔊';
         soundBtn.classList.remove('muted');
       }
       soundBtn.addEventListener('click', () => {
         const currentlyMuted = localStorage.getItem('sound_muted') === 'true';
         if (currentlyMuted) {
           localStorage.setItem('sound_muted', 'false');
-          soundBtn.textContent = '🔊 Sonido';
+          soundBtn.textContent = '🔊';
           soundBtn.classList.remove('muted');
           playSignalSound('high');
         } else {
           localStorage.setItem('sound_muted', 'true');
-          soundBtn.textContent = '🔇 Silencio';
+          soundBtn.textContent = '🔇';
           soundBtn.classList.add('muted');
         }
       });

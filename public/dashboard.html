@@ -1,12 +1,15 @@
 <!DOCTYPE html>
 <html lang="es">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SMC Trading - BTC/USDT</title>
   <link rel="stylesheet" href="css/style.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700;800&family=Playfair+Display:wght@700;800;900&display=swap" rel="stylesheet">
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700;800&family=Playfair+Display:wght@700;800;900&display=swap"
+    rel="stylesheet">
   <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
   <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
   <script src="js/smc.js"></script>
@@ -14,13 +17,33 @@
   <script src="js/simulator.js"></script>
   <script src="js/mytrades.js"></script>
 </head>
+
 <body>
   <!-- Loading Screen -->
   <div class="loading-screen" id="loadingScreen">
     <div class="loading-content">
-      <h1 class="loading-title">Forbes Secrets</h1>
-      <p class="loading-subtitle">Made by Saldaño</p>
-      <div class="loading-greeting" id="loadingGreeting">Bienvenido al terminal, Trader</div>
+      <div class="loading-emblem">
+        <svg viewBox="0 0 64 64" width="64" height="64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="fsGoldLoad" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#fff4a3" />
+              <stop offset="45%" stop-color="#ffd700" />
+              <stop offset="100%" stop-color="#b8860b" />
+            </linearGradient>
+          </defs>
+          <path d="M32 4L56 15V33C56 47.5 45.8 56.8 32 60C18.2 56.8 8 47.5 8 33V15L32 4Z" fill="rgba(255,215,0,0.06)"
+            stroke="url(#fsGoldLoad)" stroke-width="2.2" />
+          <path d="M32 10L50 18.5V32.5C50 43.8 42.2 51.3 32 54C21.8 51.3 14 43.8 14 32.5V18.5L32 10Z"
+            stroke="rgba(255,215,0,0.28)" stroke-width="1" />
+          <rect x="21" y="31" width="4" height="11" rx="1" fill="url(#fsGoldLoad)" opacity="0.75" />
+          <line x1="23" y1="27" x2="23" y2="45" stroke="url(#fsGoldLoad)" stroke-width="1.5" opacity="0.75" />
+          <rect x="30" y="23" width="4" height="15" rx="1" fill="url(#fsGoldLoad)" />
+          <line x1="32" y1="18" x2="32" y2="42" stroke="url(#fsGoldLoad)" stroke-width="1.6" />
+          <rect x="39" y="19" width="4" height="13" rx="1" fill="#3fb950" />
+          <line x1="41" y1="15" x2="41" y2="36" stroke="#3fb950" stroke-width="1.6" />
+        </svg>
+      </div>
+      <div class="loading-greeting" id="loadingGreeting">Terminal Institucional</div>
       <div class="loading-bar-container">
         <div class="loading-bar" id="loadingBar"></div>
       </div>
@@ -31,34 +54,84 @@
   <div class="app-container" id="appContainer" style="display:none;">
     <header class="app-header">
       <div class="header-left">
-        <h1>Forbes Secrets</h1>
-        <span class="made-by">Made by Saldaño</span>
-        <div class="market-tabs">
-          <button class="market-tab active" id="tab-btc">BTC/USDT (SMC)</button>
-          <button class="market-tab" id="tab-voo">VOO ETF (TradingView)</button>
+        <!-- Minimalist Institutional Emblem Logo -->
+        <a href="index.html" class="brand-logo" title="Forbes Secrets — Terminal Institucional">
+          <svg viewBox="0 0 40 40" width="32" height="32" fill="none" xmlns="http://www.w3.org/2000/svg"
+            class="brand-logo-svg">
+            <defs>
+              <linearGradient id="fsGoldHdr" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#fff4a3" />
+                <stop offset="45%" stop-color="#ffd700" />
+                <stop offset="100%" stop-color="#b8860b" />
+              </linearGradient>
+            </defs>
+            <path d="M20 2.5L35 9.5V20.8C35 29.8 28.6 35.6 20 37.6C11.4 35.6 5 29.8 5 20.8V9.5L20 2.5Z"
+              fill="rgba(255,215,0,0.07)" stroke="url(#fsGoldHdr)" stroke-width="1.8" />
+            <rect x="12.5" y="19.5" width="2.8" height="7.5" rx="0.8" fill="url(#fsGoldHdr)" opacity="0.8" />
+            <line x1="13.9" y1="16.5" x2="13.9" y2="29" stroke="url(#fsGoldHdr)" stroke-width="1.2" opacity="0.8" />
+            <rect x="18.6" y="14.5" width="2.8" height="10" rx="0.8" fill="url(#fsGoldHdr)" />
+            <line x1="20" y1="11" x2="20" y2="27" stroke="url(#fsGoldHdr)" stroke-width="1.2" />
+            <rect x="24.7" y="11.5" width="2.8" height="8.5" rx="0.8" fill="#3fb950" />
+            <line x1="26.1" y1="8.8" x2="26.1" y2="22.5" stroke="#3fb950" stroke-width="1.2" />
+          </svg>
+        </a>
+
+        <!-- Compact Asset Dropdown -->
+        <div class="asset-dropdown" id="assetDropdown">
+          <button type="button" class="asset-dropdown-trigger" id="assetDropdownBtn" title="Cambiar activo">
+            <span class="asset-dot btc" id="activeAssetDot"></span>
+            <span class="asset-name" id="activeAssetLabel">BTC/USDT</span>
+            <span class="asset-tag" id="activeAssetTag">SMC</span>
+            <svg class="asset-chevron" viewBox="0 0 12 12" width="11" height="11" fill="none">
+              <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+                stroke-linejoin="round" />
+            </svg>
+          </button>
+          <div class="asset-dropdown-menu" id="assetDropdownMenu">
+            <button type="button" class="market-tab asset-option active" id="tab-btc" data-symbol="BTC/USDT"
+              data-tag="SMC" data-dot="btc">
+              <span class="asset-opt-left">
+                <span class="asset-dot btc"></span>
+                <span class="asset-opt-title">BTC/USDT</span>
+              </span>
+              <span class="asset-opt-meta">Motor SMC · ORB</span>
+            </button>
+            <button type="button" class="market-tab asset-option" id="tab-voo" data-symbol="VOO ETF" data-tag="TV"
+              data-dot="voo">
+              <span class="asset-opt-left">
+                <span class="asset-dot voo"></span>
+                <span class="asset-opt-title">VOO ETF</span>
+              </span>
+              <span class="asset-opt-meta">S&amp;P 500 · TradingView</span>
+            </button>
+          </div>
         </div>
-        <span class="price-display" id="currentPrice">--</span>
-        <span class="price-change" id="priceChange">--</span>
+
+        <div class="price-cluster">
+          <span class="price-display" id="currentPrice">--</span>
+          <span class="price-change" id="priceChange">--</span>
+        </div>
       </div>
+
       <div class="header-center">
-        <!-- Live Connection Status -->
-        <div class="connection-status" id="wsConnectionStatus" title="Estado de datos Binance en vivo">
-          <span class="status-dot live" id="wsStatusDot"></span>
-          <span class="status-text" id="wsStatusText">En Vivo (WS)</span>
-        </div>
-        <div class="session-indicator" id="sessionIndicator">
-          <span class="session-dot" id="sessionDot"></span>
-          <span class="session-label" id="sessionLabel">--</span>
-        </div>
-        <div class="killzone-badge" id="killzoneBadge">
-          <span id="killzoneLabel">--</span>
+        <!-- Compact Status Pill -->
+        <div class="status-cluster">
+          <div class="connection-status" id="wsConnectionStatus" title="Estado de datos Binance en vivo">
+            <span class="status-dot live" id="wsStatusDot"></span>
+            <span class="status-text" id="wsStatusText">En Vivo</span>
+          </div>
+          <span class="cluster-sep"></span>
+          <div class="session-indicator" id="sessionIndicator">
+            <span class="session-dot" id="sessionDot"></span>
+            <span class="session-label" id="sessionLabel">--</span>
+          </div>
+          <div class="killzone-badge" id="killzoneBadge">
+            <span id="killzoneLabel">--</span>
+          </div>
         </div>
       </div>
+
       <div class="header-right">
-        <a href="academia.html" class="btn-academy-link" id="academyHeaderBtn" title="Entrena SMC/ICT, ORB y Chartismo con simuladores interactivos">🎓 Academia <span class="academy-prog-pill" id="academyProgPill">0%</span></a>
-        <button class="btn-guide" id="soundToggleBtn" title="Activar/Desactivar Sonido de Alerta">🔊 Sonido</button>
-        <button class="btn-guide" id="tgBtn" title="Notificaciones Telegram">📨 Telegram</button>
-        <button class="btn-guide" id="guideBtn">📖 Guía</button>
         <div class="timeframe-selector" id="timeframeSelector">
           <button data-tf="1m">1m</button>
           <button data-tf="5m">5m</button>
@@ -66,6 +139,39 @@
           <button data-tf="1h">1h</button>
           <button data-tf="4h">4h</button>
           <button data-tf="1d">1D</button>
+        </div>
+
+        <div class="header-actions">
+          <!-- Prestige Academy Crest / Progress Emblem -->
+          <a href="academia.html" class="academy-crest-link" id="academyHeaderBtn"
+            title="Academia Interactiva — Entrenamiento SMC/ICT, ORB y Chartismo">
+            <span class="crest-icon-wrap" id="academyCrestIcon">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3L2 8l10 5 10-5-10-5z" />
+                <path d="M6 10.5v5.5c0 1.8 2.7 3.3 6 3.3s6-1.5 6-3.3v-5.5" />
+              </svg>
+            </span>
+            <span class="academy-prog-pill" id="academyProgPill">0%</span>
+          </a>
+
+          <button class="btn-icon-tool" id="soundToggleBtn" title="Activar/Desactivar Sonido de Alerta"
+            aria-label="Sonido">🔊</button>
+          <button class="btn-icon-tool" id="tgBtn" title="Notificaciones Telegram" aria-label="Telegram">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21.5 3.5L2.5 11l7 2.8M21.5 3.5l-3 16-9-5.7M21.5 3.5L9.5 13.8m0 0V19l3.2-3.2" />
+            </svg>
+          </button>
+          <button class="btn-icon-tool" id="guideBtn" title="Guía Rápida de Operativa" aria-label="Guía">?</button>
+          <button class="btn-icon-tool sidebar-collapse-btn" id="sidebarToggleBtn" title="Mostrar/Ocultar Hub Lateral"
+            aria-label="Panel lateral">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9"
+              stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <line x1="15" y1="4" x2="15" y2="20" />
+            </svg>
+          </button>
         </div>
       </div>
     </header>
@@ -76,26 +182,31 @@
       <div class="ticker-label" id="tickerLabel">DIAGNÓSTICO</div>
       <div class="ticker-divider">|</div>
       <div class="ticker-message-wrapper">
-        <span class="ticker-message" id="tickerMessage">⚙ Inicializando análisis de confluencias institucionales...</span>
+        <span class="ticker-message" id="tickerMessage">⚙ Inicializando análisis de confluencias
+          institucionales...</span>
       </div>
       <div class="ticker-score-badge" id="tickerScoreBadge">
         <span class="ticker-score-icon" id="tickerScoreIcon">—</span>
         <span class="ticker-score-value" id="tickerScoreValue">—</span>
       </div>
-      <button class="btn-ticker-expand" id="diagOpenBtn" style="margin-left: 10px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); color: #fff; cursor: pointer; padding: 4px 10px; border-radius: 4px; font-size: 12px; transition: 0.2s;">🔍 Ver todo</button>
+      <button class="btn-ticker-expand" id="diagOpenBtn"
+        style="margin-left: 10px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); color: #fff; cursor: pointer; padding: 4px 10px; border-radius: 4px; font-size: 12px; transition: 0.2s;">🔍
+        Ver todo</button>
     </div>
 
     <!-- Macroeconomic Warning Banner -->
     <div class="macro-warning-banner" id="macroWarningBanner" style="display: none;">
       <span class="macro-warn-icon">⚠️</span>
-      <span class="macro-warn-text" id="macroWarningText">ATENCIÓN: Hoy se publican noticias de alto impacto (3 estrellas). ¡Evita operar!</span>
+      <span class="macro-warn-text" id="macroWarningText">ATENCIÓN: Hoy se publican noticias de alto impacto (3
+        estrellas). ¡Evita operar!</span>
     </div>
 
     <!-- Academy Onboarding Recommendation Banner (Dismissible, Free Access) -->
     <div class="academy-onboard-banner" id="academyOnboardBanner" style="display: none;">
       <div class="academy-onboard-left">
         <span class="academy-onboard-icon">🎓</span>
-        <span id="academyOnboardText"><b>¿Primera vez en el gráfico de 1.000 velas?</b> Entrena sin riesgo en la Academia interactiva (Simulador Vela a Vela, SMC/ICT, ORB y Chartismo) para entender cada señal.</span>
+        <span id="academyOnboardText"><b>¿Primera vez en el gráfico de 1.000 velas?</b> Entrena sin riesgo en la
+          Academia interactiva (Simulador Vela a Vela, SMC/ICT, ORB y Chartismo) para entender cada señal.</span>
       </div>
       <div class="academy-onboard-actions">
         <a href="academia.html" class="academy-onboard-cta">Entrenar en la Academia →</a>
@@ -104,7 +215,8 @@
     </div>
 
     <div class="main-content">
-      <div class="chart-container-wrapper" style="flex: 1; height: 100%; position: relative; display: flex; flex-direction: column; overflow: hidden;">
+      <div class="chart-container-wrapper"
+        style="flex: 1; height: 100%; position: relative; display: flex; flex-direction: column; overflow: hidden;">
         <div class="chart-container" id="chartContainer" style="flex: 1; height: 100%;"></div>
         <div class="chart-container" id="vooChartContainer" style="display: none; flex: 1; height: 100%;">
           <div id="tradingview_voo" style="height: 100%; width: 100%;"></div>
@@ -112,263 +224,301 @@
       </div>
 
       <aside class="panel-sidebar" id="panelSidebar">
-        <div class="panel-header">
-          <h2>Panel de Análisis</h2>
+        <!-- Clean 4-Tab Hub Navigation -->
+        <div class="hub-tabs-nav" id="hubTabsNav" role="tablist">
+          <button type="button" class="hub-tab-btn active" data-hub-tab="signals"
+            title="Señales, Operaciones y Estadísticas">
+            <span>Señales</span>
+            <span class="hub-tab-badge" id="hubSignalsBadge" style="display:none;">0</span>
+          </button>
+          <button type="button" class="hub-tab-btn" data-hub-tab="market"
+            title="Multi-Timeframe, ORB, Volumen y Contexto">
+            <span>Mercado</span>
+          </button>
+          <button type="button" class="hub-tab-btn" data-hub-tab="news" title="Calendario Macroeconómico USD">
+            <span>Macro</span>
+          </button>
+          <button type="button" class="hub-tab-btn" data-hub-tab="layers" title="Capas Visuales, Motores y Leyenda">
+            <span>Capas</span>
+          </button>
         </div>
 
-        <!-- Visualización & Motores Toggles -->
-        <div class="panel-section visualization-controls">
-          <h3>👁️ Capas & Motores</h3>
-          <div>
-            <div class="layer-group-label">Capas Visuales SMC / ICT</div>
-            <div class="control-toggles">
-              <label class="toggle-control">
-                <input type="checkbox" id="toggle-bos" checked>
-                <span>Mostrar BOS</span>
-              </label>
-              <label class="toggle-control">
-                <input type="checkbox" id="toggle-choch" checked>
-                <span>Mostrar CHoCH</span>
-              </label>
-              <label class="toggle-control">
-                <input type="checkbox" id="toggle-ob" checked>
-                <span>Mostrar Order Blocks</span>
-              </label>
-              <label class="toggle-control">
-                <input type="checkbox" id="toggle-fvg" checked>
-                <span>Mostrar FVGs</span>
-              </label>
-              <label class="toggle-control">
-                <input type="checkbox" id="toggle-liq" checked>
-                <span>Mostrar Liquidez</span>
-              </label>
-              <label class="toggle-control">
-                <input type="checkbox" id="toggle-kz" checked>
-                <span>Mostrar Killzones</span>
-              </label>
-            </div>
-
-            <div class="layer-group-label" style="margin-top:12px;">Capas Visuales ORB (Apertura)</div>
-            <div class="control-toggles">
-              <label class="toggle-control orb-toggle">
-                <input type="checkbox" id="toggle-orb-range" checked>
-                <span>ORB High / Low (15m)</span>
-              </label>
-              <label class="toggle-control orb-toggle">
-                <input type="checkbox" id="toggle-orb-events" checked>
-                <span>Ruptura 5m / Gatillo 1m</span>
-              </label>
-            </div>
-
-            <div class="layer-group-label" style="margin-top:12px;">Generador de Señales (Convivencia)</div>
-            <div class="control-toggles">
-              <label class="toggle-control">
-                <input type="checkbox" id="toggle-engine-smc" checked>
-                <span>Motor SMC / ICT</span>
-              </label>
-              <label class="toggle-control orb-toggle">
-                <input type="checkbox" id="toggle-engine-orb" checked>
-                <span>Motor ORB (15m▸5m▸1m)</span>
-              </label>
-            </div>
-            <label class="toggle-control" style="margin-top:8px;" title="Evita alertas automáticas de ORB en contra de la tendencia de 1.000 velas y volumen, manteniendo siempre el dibujo en el gráfico">
-              <input type="checkbox" id="toggle-orb-strict-p1" checked>
-              <span>Filtro P1 estricto en alertas ORB (anti-choque)</span>
-            </label>
-          </div>
-        </div>
-
-        <!-- ORB Daily Opening Range Panel -->
-        <div class="panel-section orb-panel-section">
-          <h3>🌅 Opening Range Breakout (ORB)</h3>
-          <div class="orb-panel-body">
-            <div class="orb-tz-row">
-              <label for="orbTzSelect" class="orb-tz-label">Apertura / DST:</label>
-              <select id="orbTzSelect" class="orb-tz-select">
-                <option value="auto_ny" id="orbAutoNyOption">11:30 AM Chile (Verano CL · 09:30 NY Auto DST)</option>
-                <option value="chile_1130">11:30 AM Chile Fijo (Horario de Verano CL)</option>
-                <option value="chile_0930">09:30 AM Chile Fijo (Horario de Invierno CL)</option>
-                <option value="chile_1030">10:30 AM Chile Fijo (Transición DST)</option>
-                <option value="utc_1430">14:30 UTC (EST Invierno NY / 11:30 CL)</option>
-                <option value="utc_1330">13:30 UTC (EDT Verano NY / 10:30 CL)</option>
-              </select>
-            </div>
-            <div id="orbStatusCard" class="orb-status-card">
-              <div class="no-signals" style="padding:8px 0;">Calculando rango diario de apertura...</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- My Trading Stats -->
-        <div class="panel-section simulator-section">
-          <h3>📊 Mis Estadísticas</h3>
-          <div class="sim-stats-grid" id="myStatsGrid">
-            <div class="sim-stat">
-              <span class="sim-stat-value" id="simWinRate">0%</span>
-              <span class="sim-stat-label">Win Rate</span>
-            </div>
-            <div class="sim-stat">
-              <span class="sim-stat-value win" id="simWins">0</span>
-              <span class="sim-stat-label">Ganadas</span>
-            </div>
-            <div class="sim-stat">
-              <span class="sim-stat-value loss" id="simLosses">0</span>
-              <span class="sim-stat-label">Perdidas</span>
-            </div>
-            <div class="sim-stat">
-              <span class="sim-stat-value" id="simActive">0</span>
-              <span class="sim-stat-label">Abiertas</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Macroeconomic Calendar Section -->
-        <div class="panel-section macro-news-section">
-          <h3>📅 Noticias Macro (USD)</h3>
-          <div>
-            <div class="signals-header-wrapper" style="margin-bottom:8px;">
-              <span style="font-size:10px;color:var(--text-muted);">Horario Chile (CL)</span>
-              <div class="confluence-filter-group" id="macroFilterGroup">
-                <button class="btn-filter-conf active" data-macro-view="today">Hoy</button>
-                <button class="btn-filter-conf" data-macro-view="week">Semana</button>
+        <!-- ==================== TAB 1: SEÑALES & TRADES ==================== -->
+        <div class="hub-tab-pane active" data-hub-pane="signals">
+          <!-- Recommended Signals with Strategy & Confluence Filter -->
+          <div class="panel-section">
+            <h3>🎯 Señales Recomendadas</h3>
+            <div>
+              <div class="signals-header-wrapper" style="margin-bottom:8px;">
+                <div class="confluence-filter-group" id="strategyFilterGroup" title="Filtrar por estrategia">
+                  <button class="btn-filter-conf active" data-strategy="all">Ambas</button>
+                  <button class="btn-filter-conf" data-strategy="SMC">SMC</button>
+                  <button class="btn-filter-conf" data-strategy="ORB">ORB</button>
+                </div>
+                <div class="confluence-filter-group" id="signalFilterGroup" title="Filtrar por nivel de confianza">
+                  <button class="btn-filter-conf active" data-filter="all">Todas</button>
+                  <button class="btn-filter-conf" data-filter="high">Alta</button>
+                  <button class="btn-filter-conf" data-filter="medium">Media</button>
+                  <button class="btn-filter-conf" data-filter="low">Baja</button>
+                </div>
+              </div>
+              <div class="signals-list" id="signalsList">
+                <div class="no-signals">Sin señales activas</div>
               </div>
             </div>
-            <div class="macro-news-container">
-              <div class="news-list" id="macroNewsList">
-                <div class="no-signals">Cargando noticias...</div>
+          </div>
+
+          <!-- My Open Trades -->
+          <div class="panel-section">
+            <h3>💼 Mis Operaciones</h3>
+            <div class="signals-list" id="myTradesList">
+              <div class="no-signals">Sin operaciones activas</div>
+            </div>
+          </div>
+
+          <!-- My Trading Stats -->
+          <div class="panel-section simulator-section">
+            <h3>📊 Rendimiento</h3>
+            <div class="sim-stats-grid" id="myStatsGrid">
+              <div class="sim-stat">
+                <span class="sim-stat-value" id="simWinRate">0%</span>
+                <span class="sim-stat-label">Win Rate</span>
+              </div>
+              <div class="sim-stat">
+                <span class="sim-stat-value win" id="simWins">0</span>
+                <span class="sim-stat-label">Ganadas</span>
+              </div>
+              <div class="sim-stat">
+                <span class="sim-stat-value loss" id="simLosses">0</span>
+                <span class="sim-stat-label">Perdidas</span>
+              </div>
+              <div class="sim-stat">
+                <span class="sim-stat-value" id="simActive">0</span>
+                <span class="sim-stat-label">Abiertas</span>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- Multi-Timeframe Summary -->
-        <div class="panel-section">
-          <h3>Multi-Timeframe</h3>
-          <div class="mtf-grid" id="mtfGrid">
-            <div class="mtf-item" data-tf="1d">
-              <span class="mtf-label">1D</span>
-              <span class="mtf-trend" id="mtf-1d">--</span>
-            </div>
-            <div class="mtf-item" data-tf="4h">
-              <span class="mtf-label">4H</span>
-              <span class="mtf-trend" id="mtf-4h">--</span>
-            </div>
-            <div class="mtf-item" data-tf="1h">
-              <span class="mtf-label">1H</span>
-              <span class="mtf-trend" id="mtf-1h">--</span>
-            </div>
-            <div class="mtf-item" data-tf="15m">
-              <span class="mtf-label">15m</span>
-              <span class="mtf-trend" id="mtf-15m">--</span>
-            </div>
-            <div class="mtf-item" data-tf="5m">
-              <span class="mtf-label">5m</span>
-              <span class="mtf-trend" id="mtf-5m">--</span>
-            </div>
-            <div class="mtf-item" data-tf="1m">
-              <span class="mtf-label">1m</span>
-              <span class="mtf-trend" id="mtf-1m">--</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Volume & Pressure -->
-        <div class="panel-section">
-          <h3>Volumen & Presión</h3>
-          <div class="volume-info" id="volumeInfo">
-            <div class="volume-row">
-              <span class="vol-label">Vol. Relativo:</span>
-              <span class="vol-value" id="volRelative">--</span>
-            </div>
-            <div class="volume-row">
-              <span class="vol-label">Tendencia Vol:</span>
-              <span class="vol-value" id="volTrend">--</span>
-            </div>
-            <div class="pressure-bar">
-              <div class="pressure-buy" id="pressureBuy" style="width:50%"></div>
-              <div class="pressure-sell" id="pressureSell" style="width:50%"></div>
-            </div>
-            <div class="pressure-labels">
-              <span class="pressure-label buy">Compra <span id="buyPercent">50%</span></span>
-              <span class="pressure-label sell">Venta <span id="sellPercent">50%</span></span>
-            </div>
-          </div>
-        </div>
-
-        <!-- My Open Trades -->
-        <div class="panel-section">
-          <h3>💼 Mis Operaciones</h3>
-          <div class="signals-list" id="myTradesList">
-            <div class="no-signals">Sin operaciones activas</div>
-          </div>
-        </div>
-
-        <!-- Recommended Signals with Strategy & Confluence Filter -->
-        <div class="panel-section">
-          <h3>🎯 Señales Recomendadas (Ranking P1▸P2▸P3)</h3>
-          <div>
-            <div class="signals-header-wrapper" style="margin-bottom:6px;">
-              <div class="confluence-filter-group" id="strategyFilterGroup" title="Filtrar por estrategia">
-                <button class="btn-filter-conf active" data-strategy="all">Ambas</button>
-                <button class="btn-filter-conf" data-strategy="SMC">SMC/ICT</button>
-                <button class="btn-filter-conf" data-strategy="ORB">ORB</button>
+        <!-- ==================== TAB 2: MERCADO & ESTRUCTURA ==================== -->
+        <div class="hub-tab-pane" data-hub-pane="market">
+          <!-- Multi-Timeframe Summary -->
+          <div class="panel-section">
+            <h3>🧭 Multi-Timeframe</h3>
+            <div class="mtf-grid" id="mtfGrid">
+              <div class="mtf-item" data-tf="1d">
+                <span class="mtf-label">1D</span>
+                <span class="mtf-trend" id="mtf-1d">--</span>
               </div>
-              <div class="confluence-filter-group" id="signalFilterGroup" title="Filtrar por nivel de confianza">
-                <button class="btn-filter-conf active" data-filter="all">Todas</button>
-                <button class="btn-filter-conf" data-filter="high">Alta</button>
-                <button class="btn-filter-conf" data-filter="medium">Media</button>
-                <button class="btn-filter-conf" data-filter="low">Baja</button>
+              <div class="mtf-item" data-tf="4h">
+                <span class="mtf-label">4H</span>
+                <span class="mtf-trend" id="mtf-4h">--</span>
+              </div>
+              <div class="mtf-item" data-tf="1h">
+                <span class="mtf-label">1H</span>
+                <span class="mtf-trend" id="mtf-1h">--</span>
+              </div>
+              <div class="mtf-item" data-tf="15m">
+                <span class="mtf-label">15m</span>
+                <span class="mtf-trend" id="mtf-15m">--</span>
+              </div>
+              <div class="mtf-item" data-tf="5m">
+                <span class="mtf-label">5m</span>
+                <span class="mtf-trend" id="mtf-5m">--</span>
+              </div>
+              <div class="mtf-item" data-tf="1m">
+                <span class="mtf-label">1m</span>
+                <span class="mtf-trend" id="mtf-1m">--</span>
               </div>
             </div>
-            <div class="signals-list" id="signalsList">
-              <div class="no-signals">Sin señales activas</div>
+          </div>
+
+          <!-- ORB Daily Opening Range Panel -->
+          <div class="panel-section orb-panel-section">
+            <h3>🌅 Opening Range (ORB)</h3>
+            <div class="orb-panel-body">
+              <div class="orb-tz-row">
+                <label for="orbTzSelect" class="orb-tz-label">Apertura / DST:</label>
+                <select id="orbTzSelect" class="orb-tz-select">
+                  <option value="auto_ny" id="orbAutoNyOption">11:30 AM Chile (Verano CL · 09:30 NY Auto DST)</option>
+                  <option value="chile_1130">11:30 AM Chile Fijo (Horario de Verano CL)</option>
+                  <option value="chile_0930">09:30 AM Chile Fijo (Horario de Invierno CL)</option>
+                  <option value="chile_1030">10:30 AM Chile Fijo (Transición DST)</option>
+                  <option value="utc_1430">14:30 UTC (EST Invierno NY / 11:30 CL)</option>
+                  <option value="utc_1330">13:30 UTC (EDT Verano NY / 10:30 CL)</option>
+                </select>
+              </div>
+              <div id="orbStatusCard" class="orb-status-card">
+                <div class="no-signals" style="padding:8px 0;">Calculando rango diario de apertura...</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Volume & Pressure -->
+          <div class="panel-section">
+            <h3>⚡ Volumen &amp; Presión</h3>
+            <div class="volume-info" id="volumeInfo">
+              <div class="volume-row">
+                <span class="vol-label">Vol. Relativo:</span>
+                <span class="vol-value" id="volRelative">--</span>
+              </div>
+              <div class="volume-row">
+                <span class="vol-label">Tendencia Vol:</span>
+                <span class="vol-value" id="volTrend">--</span>
+              </div>
+              <div class="pressure-bar">
+                <div class="pressure-buy" id="pressureBuy" style="width:50%"></div>
+                <div class="pressure-sell" id="pressureSell" style="width:50%"></div>
+              </div>
+              <div class="pressure-labels">
+                <span class="pressure-label buy">Compra <span id="buyPercent">50%</span></span>
+                <span class="pressure-label sell">Venta <span id="sellPercent">50%</span></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Context & SMC Counts -->
+          <div class="panel-section">
+            <h3>🏛️ Contexto Institucional</h3>
+            <div>
+              <div class="market-context" id="marketContext">
+                <div class="context-item">
+                  <span class="context-label">Zona P/D:</span>
+                  <span class="context-value" id="pdZone">--</span>
+                </div>
+                <div class="context-item">
+                  <span class="context-label">Sesión:</span>
+                  <span class="context-value" id="ctxSession">--</span>
+                </div>
+                <div class="context-item">
+                  <span class="context-label">Killzone:</span>
+                  <span class="context-value" id="ctxKillzone">--</span>
+                </div>
+              </div>
+              <div class="smc-summary-grid">
+                <div class="smc-chip"><span class="smc-icon ob-icon">■</span><span>OBs <b id="obCount">0</b></span>
+                </div>
+                <div class="smc-chip"><span class="smc-icon fvg-icon">▬</span><span>FVGs <b id="fvgCount">0</b></span>
+                </div>
+                <div class="smc-chip"><span class="smc-icon liq-icon">┄</span><span>Liq <b id="liqCount">0</b></span>
+                </div>
+                <div class="smc-chip"><span class="smc-icon bos-icon">↗</span><span>BOS <b id="bosCount">0</b></span>
+                </div>
+              </div>
             </div>
           </div>
         </div>
 
-        <!-- Volume & Pressure -->
-        <div class="panel-section">
-          <h3>Contexto</h3>
-          <div class="market-context" id="marketContext">
-            <div class="context-item">
-              <span class="context-label">Zona P/D:</span>
-              <span class="context-value" id="pdZone">--</span>
+        <!-- ==================== TAB 3: NOTICIAS MACRO ==================== -->
+        <div class="hub-tab-pane" data-hub-pane="news">
+          <div class="panel-section macro-news-section">
+            <h3>📅 Calendario Macro (USD)</h3>
+            <div>
+              <div class="signals-header-wrapper" style="margin-bottom:10px;">
+                <span style="font-size:11px;color:var(--text-muted);">Horario Chile (CL)</span>
+                <div class="confluence-filter-group" id="macroFilterGroup">
+                  <button class="btn-filter-conf active" data-macro-view="today">Hoy</button>
+                  <button class="btn-filter-conf" data-macro-view="week">Semana</button>
+                </div>
+              </div>
+              <div class="macro-news-container">
+                <div class="news-list" id="macroNewsList">
+                  <div class="no-signals">Cargando noticias...</div>
+                </div>
+              </div>
             </div>
-            <div class="context-item">
-              <span class="context-label">Sesión:</span>
-              <span class="context-value" id="ctxSession">--</span>
-            </div>
-            <div class="context-item">
-              <span class="context-label">Killzone:</span>
-              <span class="context-value" id="ctxKillzone">--</span>
-            </div>
-          </div>
-          <div class="smc-summary" style="margin-top:8px">
-            <div class="smc-item"><span class="smc-icon ob-icon">■</span><span>OBs: <span id="obCount">0</span></span></div>
-            <div class="smc-item"><span class="smc-icon fvg-icon">▬</span><span>FVGs: <span id="fvgCount">0</span></span></div>
-            <div class="smc-item"><span class="smc-icon liq-icon">┄</span><span>Liquidez: <span id="liqCount">0</span></span></div>
-            <div class="smc-item"><span class="smc-icon bos-icon">↗</span><span>BOS/CHoCH: <span id="bosCount">0</span></span></div>
           </div>
         </div>
 
-        <!-- Legend -->
-        <div class="panel-section legend-section">
-          <h3>Leyenda</h3>
-          <div class="legend">
-            <div class="legend-item"><span class="legend-color" style="background:#00e5ff"></span> ORB High (15m)</div>
-            <div class="legend-item"><span class="legend-color" style="background:#ff4081"></span> ORB Low (15m)</div>
-            <div class="legend-item"><span class="legend-color" style="background:#00e676"></span> OB Alcista</div>
-            <div class="legend-item"><span class="legend-color" style="background:#ff1744"></span> OB Bajista</div>
-            <div class="legend-item"><span class="legend-color" style="background:#ce93d8"></span> FVG Alcista</div>
-            <div class="legend-item"><span class="legend-color" style="background:#ffb74d"></span> FVG Bajista</div>
-            <div class="legend-item"><span class="legend-color" style="background:#ffd600"></span> Liquidez</div>
-            <div class="legend-item"><span class="legend-color" style="background:#42a5f5"></span> BOS</div>
-            <div class="legend-item"><span class="legend-color" style="background:#ffa726"></span> CHoCH</div>
-            <div class="legend-item"><span class="legend-color" style="background:#90a4ae"></span> Equilibrio</div>
-            <div class="legend-item"><span class="legend-color" style="background:#00bcd4;opacity:0.7"></span> ⏰ Asian KZ</div>
-            <div class="legend-item"><span class="legend-color" style="background:#2196f3;opacity:0.7"></span> ⏰ London Open KZ</div>
-            <div class="legend-item"><span class="legend-color" style="background:#ff9800;opacity:0.7"></span> ⏰ NY Open KZ</div>
-            <div class="legend-item"><span class="legend-color" style="background:#ab47bc;opacity:0.7"></span> ⏰ London Close KZ</div>
+        <!-- ==================== TAB 4: CAPAS & MOTORES ==================== -->
+        <div class="hub-tab-pane" data-hub-pane="layers">
+          <!-- Visualización & Motores Toggles -->
+          <div class="panel-section visualization-controls">
+            <h3>👁️ Capas &amp; Motores</h3>
+            <div>
+              <div class="layer-group-label">Capas Visuales SMC / ICT</div>
+              <div class="control-toggles">
+                <label class="toggle-control">
+                  <input type="checkbox" id="toggle-bos" checked>
+                  <span>BOS</span>
+                </label>
+                <label class="toggle-control">
+                  <input type="checkbox" id="toggle-choch" checked>
+                  <span>CHoCH</span>
+                </label>
+                <label class="toggle-control">
+                  <input type="checkbox" id="toggle-ob" checked>
+                  <span>Order Blocks</span>
+                </label>
+                <label class="toggle-control">
+                  <input type="checkbox" id="toggle-fvg" checked>
+                  <span>FVGs</span>
+                </label>
+                <label class="toggle-control">
+                  <input type="checkbox" id="toggle-liq" checked>
+                  <span>Liquidez</span>
+                </label>
+                <label class="toggle-control">
+                  <input type="checkbox" id="toggle-kz" checked>
+                  <span>Killzones</span>
+                </label>
+              </div>
+
+              <div class="layer-group-label" style="margin-top:14px;">Capas Visuales ORB (Apertura)</div>
+              <div class="control-toggles">
+                <label class="toggle-control orb-toggle">
+                  <input type="checkbox" id="toggle-orb-range" checked>
+                  <span>ORB High / Low (15m)</span>
+                </label>
+                <label class="toggle-control orb-toggle">
+                  <input type="checkbox" id="toggle-orb-events" checked>
+                  <span>Ruptura 5m / 1m</span>
+                </label>
+              </div>
+
+              <div class="layer-group-label" style="margin-top:14px;">Motores de Señales</div>
+              <div class="control-toggles">
+                <label class="toggle-control">
+                  <input type="checkbox" id="toggle-engine-smc" checked>
+                  <span>Motor SMC / ICT</span>
+                </label>
+                <label class="toggle-control orb-toggle">
+                  <input type="checkbox" id="toggle-engine-orb" checked>
+                  <span>Motor ORB</span>
+                </label>
+              </div>
+              <label class="toggle-control" style="margin-top:10px;"
+                title="Evita alertas automáticas de ORB en contra de la tendencia de 1.000 velas y volumen, manteniendo siempre el dibujo en el gráfico">
+                <input type="checkbox" id="toggle-orb-strict-p1" checked>
+                <span>Filtro P1 estricto en alertas ORB</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Legend -->
+          <div class="panel-section legend-section">
+            <h3>🎨 Leyenda del Gráfico</h3>
+            <div class="legend">
+              <div class="legend-item"><span class="legend-color" style="background:#00e5ff"></span> ORB High (15m)
+              </div>
+              <div class="legend-item"><span class="legend-color" style="background:#ff4081"></span> ORB Low (15m)</div>
+              <div class="legend-item"><span class="legend-color" style="background:#00e676"></span> OB Alcista</div>
+              <div class="legend-item"><span class="legend-color" style="background:#ff1744"></span> OB Bajista</div>
+              <div class="legend-item"><span class="legend-color" style="background:#ce93d8"></span> FVG Alcista</div>
+              <div class="legend-item"><span class="legend-color" style="background:#ffb74d"></span> FVG Bajista</div>
+              <div class="legend-item"><span class="legend-color" style="background:#ffd600"></span> Liquidez</div>
+              <div class="legend-item"><span class="legend-color" style="background:#42a5f5"></span> BOS</div>
+              <div class="legend-item"><span class="legend-color" style="background:#ffa726"></span> CHoCH</div>
+              <div class="legend-item"><span class="legend-color" style="background:#90a4ae"></span> Equilibrio</div>
+              <div class="legend-item"><span class="legend-color" style="background:#00bcd4;opacity:0.7"></span> Asian
+                KZ</div>
+              <div class="legend-item"><span class="legend-color" style="background:#2196f3;opacity:0.7"></span> London
+                Open</div>
+              <div class="legend-item"><span class="legend-color" style="background:#ff9800;opacity:0.7"></span> NY Open
+              </div>
+              <div class="legend-item"><span class="legend-color" style="background:#ab47bc;opacity:0.7"></span> London
+                Close</div>
+            </div>
           </div>
         </div>
       </aside>
@@ -383,20 +533,27 @@
         <button class="guide-close" id="guideClose">✕</button>
       </div>
       <div class="guide-body">
-        <div class="guide-section" style="background:linear-gradient(135deg,rgba(88,166,255,0.14),rgba(255,215,0,0.09));border:1px solid rgba(255,215,0,0.35);padding:14px;border-radius:10px;">
+        <div class="guide-section"
+          style="background:linear-gradient(135deg,rgba(88,166,255,0.14),rgba(255,215,0,0.09));border:1px solid rgba(255,215,0,0.35);padding:14px;border-radius:10px;">
           <h3 style="color:#ffd700;margin-bottom:6px;">🎓 ¿Eres nuevo o quieres practicar sin riesgo?</h3>
-          <p style="margin-bottom:10px;">Creamos una <b>Academia Interactiva</b> aparte del gráfico con lecciones visuales de <b>SMC/ICT, ORB 15m▸5m▸1m y Chartismo</b>, además de 3 juegos prácticos: <i>Caza en el Gráfico</i>, <i>Simulador Vela a Vela</i> y <i>Entrenador de esta Interfaz</i>.</p>
-          <a href="academia.html" style="display:inline-block;background:linear-gradient(135deg,#b8860b,#ffd700);color:#1a1200;font-weight:800;padding:8px 16px;border-radius:8px;text-decoration:none;font-size:13px;">🎮 Abrir Academia Interactiva →</a>
+          <p style="margin-bottom:10px;">Creamos una <b>Academia Interactiva</b> aparte del gráfico con lecciones
+            visuales de <b>SMC/ICT, ORB 15m▸5m▸1m y Chartismo</b>, además de 3 juegos prácticos: <i>Caza en el
+              Gráfico</i>, <i>Simulador Vela a Vela</i> y <i>Entrenador de esta Interfaz</i>.</p>
+          <a href="academia.html"
+            style="display:inline-block;background:linear-gradient(135deg,#b8860b,#ffd700);color:#1a1200;font-weight:800;padding:8px 16px;border-radius:8px;text-decoration:none;font-size:13px;">🎮
+            Abrir Academia Interactiva →</a>
         </div>
         <div class="guide-section">
           <h3>🎯 Temporalidad Recomendada</h3>
-          <p><b>15 minutos</b> es tu sweet spot. Balance perfecto entre velocidad y precisión. Los Order Blocks y FVGs son respetados, y puedes operar varias veces al día.</p>
+          <p><b>15 minutos</b> es tu sweet spot. Balance perfecto entre velocidad y precisión. Los Order Blocks y FVGs
+            son respetados, y puedes operar varias veces al día.</p>
         </div>
         <div class="guide-section">
           <h3>⚡ Cómo Operar</h3>
           <ol>
             <li>Deja la app en <b>15m</b> para recibir señales</li>
-            <li>Cuando aparezca una señal con <b>confluencia 4+</b> y <b>confirmación de vela</b>, esa es tu entrada</li>
+            <li>Cuando aparezca una señal con <b>confluencia 4+</b> y <b>confirmación de vela</b>, esa es tu entrada
+            </li>
             <li>Si tiene <b>entrada refinada (LTF)</b>, usa ese precio y SL — mejor R:R</li>
             <li>Opera solo a favor del <b>Multi-Timeframe</b> — si 4H y 1D apuntan igual, esas señales son oro</li>
             <li>Presiona <b>"📍 Entré"</b> cuando ejecutes para trackear tu operación</li>
@@ -407,7 +564,8 @@
           <ul>
             <li><b style="color:#3fb950">HIGH</b> (6+ confluencias) — Alta probabilidad. Ideal para entrar.</li>
             <li><b style="color:#d29922">MEDIUM</b> (4-5 confluencias) — Buena señal, entra con precaución.</li>
-            <li><b style="color:#484f58">LOW</b> (2-3 confluencias) — Mínimo requerido. Mejor esperar o dejar pasar.</li>
+            <li><b style="color:#484f58">LOW</b> (2-3 confluencias) — Mínimo requerido. Mejor esperar o dejar pasar.
+            </li>
           </ul>
         </div>
         <div class="guide-section">
@@ -418,13 +576,17 @@
         <div class="guide-section">
           <h3>📊 Qué Significan las Líneas</h3>
           <ul>
-            <li><b style="color:#00e5ff">━━ ORB High</b> / <b style="color:#ff4081">━━ ORB Low</b> — Rango de apertura diario (1ra vela 15m: 11:30 AM Chile en verano / 09:30 AM NY). Ruptura confirmada en 5m + entrada afinada en 1m.</li>
+            <li><b style="color:#00e5ff">━━ ORB High</b> / <b style="color:#ff4081">━━ ORB Low</b> — Rango de apertura
+              diario (1ra vela 15m: 11:30 AM Chile en verano / 09:30 AM NY). Ruptura confirmada en 5m + entrada afinada
+              en 1m.</li>
             <li><b style="color:#00e676">━━ OB Bull</b> — Order Block alcista. Zona de compra institucional.</li>
             <li><b style="color:#ff1744">━━ OB Bear</b> — Order Block bajista. Zona de venta institucional.</li>
-            <li><b style="color:#ce93d8">┄┄ FVG Bull</b> — Fair Value Gap alcista. Imbalance que el precio tiende a llenar.</li>
+            <li><b style="color:#ce93d8">┄┄ FVG Bull</b> — Fair Value Gap alcista. Imbalance que el precio tiende a
+              llenar.</li>
             <li><b style="color:#ffb74d">┄┄ FVG Bear</b> — Fair Value Gap bajista.</li>
             <li><b style="color:#ffd600">··· LIQ</b> — Zona de liquidez. Donde están los stop losses del mercado.</li>
-            <li><b style="color:#90a4ae">── EQ</b> — Equilibrio (50% del rango). Arriba = Premium, Abajo = Discount.</li>
+            <li><b style="color:#90a4ae">── EQ</b> — Equilibrio (50% del rango). Arriba = Premium, Abajo = Discount.
+            </li>
           </ul>
         </div>
         <div class="guide-section">
@@ -486,13 +648,18 @@
         </div>
 
         <div class="guide-section" style="margin-top:14px;">
-          <label style="display:block;margin-bottom:6px;font-size:13px;color:rgba(255,255,255,0.8);">Precio Real de Entrada ($):</label>
-          <input id="entryPriceInput" type="number" step="any" placeholder="Ej. 65420.50" style="width:100%;padding:10px 12px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#00e676;font-family:'JetBrains Mono', monospace;font-size:16px;font-weight:700;box-sizing:border-box;">
+          <label style="display:block;margin-bottom:6px;font-size:13px;color:rgba(255,255,255,0.8);">Precio Real de
+            Entrada ($):</label>
+          <input id="entryPriceInput" type="number" step="any" placeholder="Ej. 65420.50"
+            style="width:100%;padding:10px 12px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#00e676;font-family:'JetBrains Mono', monospace;font-size:16px;font-weight:700;box-sizing:border-box;">
         </div>
 
         <div style="display:flex;gap:10px;margin-top:14px;">
-          <button id="entryConfirmBtn" style="flex:1;padding:12px;background:#238636;border:none;border-radius:6px;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">Confirmar Entrada</button>
-          <button id="entryCancelBtn" style="padding:12px 16px;background:rgba(255,255,255,0.1);border:none;border-radius:6px;color:#fff;font-size:14px;cursor:pointer;">Cancelar</button>
+          <button id="entryConfirmBtn"
+            style="flex:1;padding:12px;background:#238636;border:none;border-radius:6px;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">Confirmar
+            Entrada</button>
+          <button id="entryCancelBtn"
+            style="padding:12px 16px;background:rgba(255,255,255,0.1);border:none;border-radius:6px;color:#fff;font-size:14px;cursor:pointer;">Cancelar</button>
         </div>
       </div>
     </div>
@@ -522,13 +689,18 @@
         </div>
 
         <div class="guide-section" style="margin-top:14px;">
-          <label style="display:block;margin-bottom:6px;font-size:13px;color:rgba(255,255,255,0.8);">Precio de Cierre ($):</label>
-          <input id="closePriceInput" type="number" step="any" style="width:100%;padding:10px 12px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#fff;font-family:'JetBrains Mono', monospace;font-size:16px;font-weight:700;box-sizing:border-box;">
+          <label style="display:block;margin-bottom:6px;font-size:13px;color:rgba(255,255,255,0.8);">Precio de Cierre
+            ($):</label>
+          <input id="closePriceInput" type="number" step="any"
+            style="width:100%;padding:10px 12px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#fff;font-family:'JetBrains Mono', monospace;font-size:16px;font-weight:700;box-sizing:border-box;">
         </div>
 
         <div style="display:flex;gap:10px;margin-top:14px;">
-          <button id="closeConfirmBtn" style="flex:1;padding:12px;background:#1f6feb;border:none;border-radius:6px;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">Confirmar Cierre</button>
-          <button id="closeCancelBtn" style="padding:12px 16px;background:rgba(255,255,255,0.1);border:none;border-radius:6px;color:#fff;font-size:14px;cursor:pointer;">Cancelar</button>
+          <button id="closeConfirmBtn"
+            style="flex:1;padding:12px;background:#1f6feb;border:none;border-radius:6px;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">Confirmar
+            Cierre</button>
+          <button id="closeCancelBtn"
+            style="padding:12px 16px;background:rgba(255,255,255,0.1);border:none;border-radius:6px;color:#fff;font-size:14px;cursor:pointer;">Cancelar</button>
         </div>
       </div>
     </div>
@@ -543,7 +715,8 @@
       </div>
       <div class="guide-body">
 
-        <div class="guide-section" style="background:rgba(0,0,0,0.2);padding:14px;border-radius:8px;border-left:4px solid #229ed9">
+        <div class="guide-section"
+          style="background:rgba(0,0,0,0.2);padding:14px;border-radius:8px;border-left:4px solid #229ed9">
           <h3 style="color:#229ed9;margin-bottom:8px">🤖 Paso 1 — Crea tu bot</h3>
           <ol style="margin:0;padding-left:18px;line-height:1.8">
             <li>Abre Telegram y busca <b>@BotFather</b></li>
@@ -552,7 +725,8 @@
           </ol>
         </div>
 
-        <div class="guide-section" style="background:rgba(0,0,0,0.2);padding:14px;border-radius:8px;border-left:4px solid #229ed9">
+        <div class="guide-section"
+          style="background:rgba(0,0,0,0.2);padding:14px;border-radius:8px;border-left:4px solid #229ed9">
           <h3 style="color:#229ed9;margin-bottom:8px">💬 Paso 2 — Obtén tu Chat ID</h3>
           <ol style="margin:0;padding-left:18px;line-height:1.8">
             <li>Abre una conversación con tu bot (busca su nombre en Telegram)</li>
@@ -563,37 +737,50 @@
 
         <div class="guide-section">
           <label style="display:block;margin-bottom:6px;font-size:13px;color:rgba(255,255,255,0.7)">Bot Token</label>
-          <input id="tgTokenInput" type="text" placeholder="123456789:ABCdef..." style="width:100%;padding:10px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#e6edf3;font-size:13px;box-sizing:border-box;">
+          <input id="tgTokenInput" type="text" placeholder="123456789:ABCdef..."
+            style="width:100%;padding:10px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#e6edf3;font-size:13px;box-sizing:border-box;">
         </div>
 
         <div class="guide-section">
           <label style="display:block;margin-bottom:6px;font-size:13px;color:rgba(255,255,255,0.7)">Chat ID</label>
           <div style="display:flex;gap:8px">
-            <input id="tgChatIdInput" type="text" placeholder="p.ej. 123456789" style="flex:1;padding:10px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#e6edf3;font-size:13px;">
-            <button id="tgGetChatId" style="padding:10px 14px;background:#1d4ed8;border:none;border-radius:6px;color:#fff;cursor:pointer;font-size:13px;white-space:nowrap;">Obtener Chat ID</button>
+            <input id="tgChatIdInput" type="text" placeholder="p.ej. 123456789"
+              style="flex:1;padding:10px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#e6edf3;font-size:13px;">
+            <button id="tgGetChatId"
+              style="padding:10px 14px;background:#1d4ed8;border:none;border-radius:6px;color:#fff;cursor:pointer;font-size:13px;white-space:nowrap;">Obtener
+              Chat ID</button>
           </div>
           <div id="tgChatIdStatus" style="margin-top:6px;font-size:12px;color:#8b949e;"></div>
         </div>
 
         <div class="guide-section">
-          <label style="display:block;margin-bottom:8px;font-size:13px;color:rgba(255,255,255,0.7)">🔔 Notificar cuando...</label>
+          <label style="display:block;margin-bottom:8px;font-size:13px;color:rgba(255,255,255,0.7)">🔔 Notificar
+            cuando...</label>
           <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:pointer">
-            <input type="checkbox" id="tgNotifyHigh" checked style="width:16px;height:16px;accent-color:#00e676;"> <span>Señal con confluencia ALTA (High)</span>
+            <input type="checkbox" id="tgNotifyHigh" checked style="width:16px;height:16px;accent-color:#00e676;">
+            <span>Señal con confluencia ALTA (High)</span>
           </label>
           <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:pointer">
-            <input type="checkbox" id="tgNotifyMedium" checked style="width:16px;height:16px;accent-color:#d29922;"> <span>Señal con confluencia MEDIA (Medium)</span>
+            <input type="checkbox" id="tgNotifyMedium" checked style="width:16px;height:16px;accent-color:#d29922;">
+            <span>Señal con confluencia MEDIA (Medium)</span>
           </label>
           <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:pointer">
-            <input type="checkbox" id="tgNotifyLow" checked style="width:16px;height:16px;accent-color:#58a6ff;"> <span>Señal con confluencia BAJA (Low)</span>
+            <input type="checkbox" id="tgNotifyLow" checked style="width:16px;height:16px;accent-color:#58a6ff;">
+            <span>Señal con confluencia BAJA (Low)</span>
           </label>
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-            <input type="checkbox" id="tgNotifyMacro" checked style="width:16px;height:16px;accent-color:#ef5350;"> <span>Alertas de Riesgo Macro</span>
+            <input type="checkbox" id="tgNotifyMacro" checked style="width:16px;height:16px;accent-color:#ef5350;">
+            <span>Alertas de Riesgo Macro</span>
           </label>
         </div>
 
         <div style="display:flex;gap:10px;margin-top:4px">
-          <button id="tgSaveBtn" style="flex:1;padding:12px;background:#238636;border:none;border-radius:6px;color:#fff;font-size:14px;font-weight:600;cursor:pointer;">✅ Guardar y Activar</button>
-          <button id="tgTestBtn" style="padding:12px 16px;background:#1d4ed8;border:none;border-radius:6px;color:#fff;font-size:14px;cursor:pointer;">🧪 Probar</button>
+          <button id="tgSaveBtn"
+            style="flex:1;padding:12px;background:#238636;border:none;border-radius:6px;color:#fff;font-size:14px;font-weight:600;cursor:pointer;">✅
+            Guardar y Activar</button>
+          <button id="tgTestBtn"
+            style="padding:12px 16px;background:#1d4ed8;border:none;border-radius:6px;color:#fff;font-size:14px;cursor:pointer;">🧪
+            Probar</button>
         </div>
         <div id="tgSaveStatus" style="margin-top:10px;font-size:13px;text-align:center;"></div>
 
@@ -604,4 +791,5 @@
   <script src="js/telegram.js"></script>
   <script src="js/app.js"></script>
 </body>
+
 </html>

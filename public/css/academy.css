@@ -81,6 +81,50 @@ main { max-width: 1120px; margin: 0 auto; padding: 24px 18px 60px; }
 .ready h2 { margin-bottom: 8px; color: #ffd700; }
 .ready p { color: var(--tx2); font-size: 14px; margin: 0 auto 16px; line-height: 1.55; max-width: 660px; }
 
+/* Prestige Diploma Card (Minimalist, High-Status) */
+.ready.prestige-diploma {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  text-align: left;
+  padding: 18px 24px;
+  background: linear-gradient(135deg, rgba(22, 27, 34, 0.95), rgba(255, 215, 0, 0.06));
+  border: 1px solid rgba(255, 215, 0, 0.32);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+  flex-wrap: wrap;
+}
+.prestige-crest-showcase {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 14px rgba(255, 215, 0, 0.25));
+}
+.prestige-diploma-info {
+  flex: 1;
+  min-width: 220px;
+}
+.prestige-kicker {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 1.4px;
+  color: #ffd700;
+  margin-bottom: 4px;
+}
+.ready.prestige-diploma h2 {
+  font-size: 19px;
+  color: #fff;
+  margin-bottom: 4px;
+}
+.ready.prestige-diploma p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--tx2);
+}
+
 /* ===== LESSON & QUIZ PANELS ===== */
 .panel { background: var(--card); border: 1px solid var(--bd); border-radius: 16px; padding: 24px; }
 .panel h2 { font-size: 21px; margin-bottom: 6px; }

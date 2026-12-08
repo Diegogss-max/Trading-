@@ -1020,10 +1020,27 @@
     </section>`;
 
     if (progress.exam && progress.exam.passed) {
-      h += `<div class="ready">
-        <h2>👑 ¡Graduado de la Academia Forbes Secrets!</h2>
-        <p>Aprobaste la certificación final con <b>${Math.round(progress.exam.best * 100)}%</b>. Tu insignia ya luce activa en el terminal en vivo. Recuerda siempre la regla de oro: P1 Macro manda, P2 dispara y P3 confirma.</p>
-        <a class="ac-btn gold" href="dashboard.html">🚀 Entrar al Gráfico Oficial de 1.000 Velas</a>
+      h += `<div class="ready prestige-diploma">
+        <div class="prestige-crest-showcase">
+          <svg viewBox="0 0 64 64" width="54" height="54" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="acSealGold" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#fff7ba"/>
+                <stop offset="45%" stop-color="#ffd700"/>
+                <stop offset="100%" stop-color="#b8860b"/>
+              </linearGradient>
+            </defs>
+            <path d="M32 4l6.8 4.6 8.2-.9 3.1 7.6 7.6 3.1-.9 8.2L61.4 32l-4.6 6.8.9 8.2-7.6 3.1-3.1 7.6-8.2-.9L32 61.4l-6.8-4.6-8.2.9-3.1-7.6-7.6-3.1.9-8.2L2.6 32l4.6-6.8-.9-8.2 7.6-3.1 3.1-7.6 8.2.9L32 4z" fill="rgba(255,215,0,0.12)" stroke="url(#acSealGold)" stroke-width="2.2"/>
+            <circle cx="32" cy="32" r="17" stroke="url(#acSealGold)" stroke-width="1.3" opacity="0.7"/>
+            <path d="M23.5 32.5l5.5 5.5 11.5-12" stroke="#fff4a3" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="prestige-diploma-info">
+          <span class="prestige-kicker">CREDENCIAL INSTITUCIONAL VERIFICADA · ${Math.round(progress.exam.best * 100)}%</span>
+          <h2>Operador Certificado</h2>
+          <p>Tu insignia dorada ya está activa en la barra superior del terminal oficial.</p>
+        </div>
+        <a class="ac-btn gold" href="dashboard.html">Ir al Terminal →</a>
       </div>`;
     }
 
