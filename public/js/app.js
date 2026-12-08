@@ -281,7 +281,15 @@
 
     displayTimeframe(currentTimeframe);
     connectBinanceWS();
-    loadMacroNews(); // Cargar noticias macroeconómicas del servidor
+    await loadMacroNews(); // Cargar noticias macroeconómicas del servidor
+    if (typeof NewsSentinel !== 'undefined') {
+      NewsSentinel.onUpdate(() => {
+        renderNewsSentinelUI();
+      });
+      NewsSentinel.startMonitoring(() => _macroNewsItems);
+      renderNewsSentinelUI();
+    }
+    renderLearnedRulesUI();
   }
 
   let _macroNewsItems = [];
@@ -779,13 +787,30 @@
       refinedSignals.push(enriched);
     }
 
+    // Apply Learned Backtest Rules (P1/P2/P3) + BTCUSDT News Sentinel Confluences (P1/P2/P3)
+    const liveRuleCtx = { candles, structure, volume, pd, patterns };
+    let finalSmcSignals = typeof BacktestLab !== 'undefined'
+      ? BacktestLab.applyLearnedRulesBatch(refinedSignals, liveRuleCtx)
+      : refinedSignals;
+    if (typeof NewsSentinel !== 'undefined') {
+      finalSmcSignals = NewsSentinel.enrichSignalBatch(finalSmcSignals);
+    }
+
+    let finalOrbSignals = (orbResult && orbResult.signals) ? [...orbResult.signals] : [];
+    if (typeof BacktestLab !== 'undefined') {
+      finalOrbSignals = BacktestLab.applyLearnedRulesBatch(finalOrbSignals, liveRuleCtx);
+    }
+    if (typeof NewsSentinel !== 'undefined') {
+      finalOrbSignals = NewsSentinel.enrichSignalBatch(finalOrbSignals);
+    }
+
     const now = Date.now();
     const currentBtcPrice = candles.length > 0 ? candles[candles.length - 1].close : 0;
 
     // 1. Track new SMC / ICT signals (only when SMC engine toggle is active)
-    if (activeToggles.engineSmc && refinedSignals.length > 0 && now - lastSignalTime > 30000) {
+    if (activeToggles.engineSmc && finalSmcSignals.length > 0 && now - lastSignalTime > 30000) {
       const newlyAddedSmc = [];
-      for (const s of refinedSignals) {
+      for (const s of finalSmcSignals) {
         const added = SignalTracker.addSignal({ ...s, strategy: 'SMC', timeframe: tf });
         if (added) newlyAddedSmc.push(added);
       }
@@ -796,9 +821,9 @@
     }
 
     // 2. Track new ORB signals independently (only when ORB engine toggle is active)
-    if (activeToggles.engineOrb && orbResult && orbResult.signals && orbResult.signals.length > 0 && now - lastOrbSignalTime > 15000) {
+    if (activeToggles.engineOrb && finalOrbSignals.length > 0 && now - lastOrbSignalTime > 15000) {
       const newlyAddedOrb = [];
-      for (const orbSig of orbResult.signals) {
+      for (const orbSig of finalOrbSignals) {
         const added = SignalTracker.addSignal({ ...orbSig, strategy: 'ORB' });
         if (added) newlyAddedOrb.push(added);
       }
@@ -817,8 +842,12 @@
       if (hubSignalsBadge) hubSignalsBadge.style.display = 'none';
       if (mobSignalsBadge) mobSignalsBadge.style.display = 'none';
       const sc = document.getElementById('signalsList');
+      const sentinelRep = typeof NewsSentinel !== 'undefined' ? NewsSentinel.getReport() : null;
+      const p1Lock = sentinelRep && sentinelRep.confluences && sentinelRep.confluences.p1 && sentinelRep.confluences.p1.volatilityLock;
       if (sc) {
-        if (signals.outsideKZ && !activeToggles.engineOrb) {
+        if (p1Lock && NewsSentinel.getConfig().strictP1Lock) {
+          sc.innerHTML = `<div class="no-signals" style="color:#ff7b72">📡 ${sentinelRep.confluences.p1.lockReason}</div>`;
+        } else if (signals.outsideKZ && !activeToggles.engineOrb) {
           sc.innerHTML = `<div class="no-signals" style="color:#d29922">⏰ ${signals.killzoneStatus}<br><small style="color:#484f58">${signals.nextKZ || ''}</small></div>`;
         } else if (signals.filterBlocked && signals.filterReason) {
           sc.innerHTML = `<div class="no-signals" style="color:#8b949e">🛡️ ${signals.filterReason}</div>`;
@@ -826,8 +855,8 @@
       }
     }
 
-    drawAnalysis(structure, obs, fvgs, liquidity, pd, refinedSignals, orbResult);
-    updatePanel(structure, obs, fvgs, liquidity, pd, refinedSignals, volume, session, htfTrend, signals, orbResult);
+    drawAnalysis(structure, obs, fvgs, liquidity, pd, finalSmcSignals, orbResult);
+    updatePanel(structure, obs, fvgs, liquidity, pd, finalSmcSignals, volume, session, htfTrend, signals, orbResult);
   }
 
   function drawBoundedLine(startTime, endTime, price, color, width, style, title = '', lastValueVisible = true) {
@@ -1931,6 +1960,11 @@
         renderMyTrades();
       });
     }
+
+    // =========================================================================
+    // CENTINELA DE NOTICIAS BTCUSDT & LABORATORIO BACKTESTING UI WIRING
+    // =========================================================================
+    setupSentinelAndBacktestLab();
   }
 
   function fp(price) { return price ? Number(price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '--'; }
@@ -2290,6 +2324,32 @@
         message: 'ALERTA MACRO ACTIVA: Noticias de alto impacto hoy. Sistema en modo observación — NO OPERAR hasta resolución de volatilidad.',
         score: 0
       });
+    }
+
+    // 📡 CENTINELA DE NOTICIAS BTCUSDT (Directo + Indirecto P1/P2/P3)
+    if (typeof NewsSentinel !== 'undefined') {
+      const rep = NewsSentinel.getReport();
+      if (rep && rep.confluences) {
+        const np1 = rep.confluences.p1;
+        if (np1 && np1.volatilityLock) {
+          messages.push({
+            type: 'invalid',
+            category: 'CENTINELA P1 LOCK',
+            icon: '📡',
+            message: `${np1.lockReason}. Protegiendo entradas frente a latigazos de volatilidad.`,
+            score: 0
+          });
+        } else if (rep.dailyVolatilityIndex >= 45) {
+          const biasTxt = rep.netBias === 'bullish' ? 'Sesgo ALCISTA' : rep.netBias === 'bearish' ? 'Sesgo BAJISTA' : 'Volatilidad Bidireccional';
+          messages.push({
+            type: rep.netBias !== 'neutral' ? 'valid' : 'warning',
+            category: 'CENTINELA BTCUSDT',
+            icon: '📡',
+            message: `Centinela Diario BTCUSDT: Volatilidad ${rep.dailyVolatilityIndex}/100 (${biasTxt}) · ${rep.counts.direct} catalizadores directos BTC y ${rep.counts.indirect} macro USD aplicados en P1/P2/P3.`,
+            score: Math.max(4, score)
+          });
+        }
+      }
     }
 
     // ──────────────────────────────────────────
@@ -2745,6 +2805,437 @@
 
   // Legacy alias kept for any external callers
   function playMoneySound() { playSignalSound('high'); }
+
+  // =========================================================================
+  // CENTINELA DE NOTICIAS BTCUSDT & LABORATORIO BACKTESTING (P1 / P2 / P3)
+  // =========================================================================
+  let _lastBacktestReport = null;
+  let _customHypothesesList = [];
+
+  function renderNewsSentinelUI() {
+    if (typeof NewsSentinel === 'undefined') return;
+    const rep = NewsSentinel.getReport();
+    const volBadge = document.getElementById('sentinelVolBadge');
+    const confBox = document.getElementById('sentinelConfluencesBox');
+    const eventsEl = document.getElementById('sentinelEventsList');
+
+    if (!rep || !rep.confluences) {
+      if (confBox) {
+        confBox.innerHTML = '<div class="no-signals" style="padding:6px 0;">Sin datos del centinela aún. Presiona <b>↻ Escanear</b>.</div>';
+      }
+      return;
+    }
+
+    if (volBadge) {
+      const regLabel = rep.volatilityRegime === 'extreme' ? 'EXTREMA' : rep.volatilityRegime === 'elevated' ? 'ALTA' : rep.volatilityRegime === 'low' ? 'BAJA' : 'NORMAL';
+      volBadge.textContent = `${rep.dailyVolatilityIndex}/100 · ${regLabel}`;
+      volBadge.className = `sentinel-vol-badge regime-${rep.volatilityRegime}`;
+    }
+
+    const { p1, p2, p3 } = rep.confluences;
+    const biasColor = rep.netBias === 'bullish' ? '#00e676' : rep.netBias === 'bearish' ? '#ff7b72' : '#d29922';
+    const biasTxt = rep.netBias === 'bullish' ? '↑ ALCISTA' : rep.netBias === 'bearish' ? '↓ BAJISTA' : '↔ NEUTRAL';
+
+    if (confBox) {
+      const p3Sample = [...(p3.bullishItems || []), ...(p3.bearishItems || []), ...(p3.neutralItems || [])].slice(0, 3);
+      confBox.innerHTML = `
+        <div class="sentinel-bias-row">
+          <span>Sesgo Neto Noticias Hoy: <b style="color:${biasColor};">${biasTxt}</b></span>
+          <span style="font-size:10px;color:var(--text-muted);">Directas: <b>${rep.counts.direct}</b> · Macro: <b>${rep.counts.indirect}</b></span>
+        </div>
+        <div class="priority-stack" style="margin-top:6px;">
+          <div class="priority-row">
+            <span class="priority-tag ${p1.volatilityLock ? 'p1-counter' : p1.dominantBias !== 'neutral' ? 'p1-aligned' : 'p1-partial'}">P1 NEWS</span>
+            <span style="color:var(--text-primary);font-size:11px;">${p1.lockReason || p1.badge} ${p1.headlines && p1.headlines[0] ? `— ${p1.headlines[0].slice(0, 58)}...` : ''}</span>
+          </div>
+          <div class="priority-row">
+            <span class="priority-tag p2">P2 NEWS</span>
+            <span style="color:var(--text-secondary);font-size:11px;">${p2.label} (${p2.activeDriversCount} drivers activos)</span>
+          </div>
+          <div class="priority-row">
+            <span class="priority-tag p3">P3 NEWS</span>
+            <span style="color:var(--text-muted);font-size:11px;">${p3Sample.length > 0 ? p3Sample.join(' · ') : 'Sin confluencias P3 secundarias'}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    if (eventsEl) {
+      const topEvents = (rep.events || []).slice(0, 8);
+      if (topEvents.length === 0) {
+        eventsEl.innerHTML = '<div class="no-signals" style="padding:6px 0;">Sin titulares de volatilidad crítica en las últimas 24h.</div>';
+      } else {
+        eventsEl.innerHTML = topEvents.map(ev => {
+          const pClass = ev.priority === 'P1' ? 'p1-counter' : ev.priority === 'P2' ? 'p2' : 'p3';
+          const chBadge = ev.channel === 'direct'
+            ? '<span class="sentinel-ch-tag direct">BTC DIRECTO</span>'
+            : '<span class="sentinel-ch-tag indirect">USD INDIRECTO</span>';
+          const bIcon = ev.bias === 'bullish' ? '🟢 ↑' : ev.bias === 'bearish' ? '🔴 ↓' : '🟡 ↔';
+          return `
+            <div class="sentinel-event-item">
+              <div class="sentinel-ev-top">
+                <span class="priority-tag ${pClass}">${ev.priority}</span>
+                ${chBadge}
+                <span style="margin-left:auto;font-size:10px;color:var(--text-secondary);">${bIcon} Vol ${ev.volatilityScore}</span>
+              </div>
+              <div class="sentinel-ev-title">${ev.title}</div>
+              <div class="sentinel-ev-meta">${ev.source} · ${ev.summary || ev.tag}</div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+  }
+
+  function renderLearnedRulesUI() {
+    if (typeof BacktestLab === 'undefined') return;
+    const profile = BacktestLab.getLearnedProfile();
+    const sidebarSlots = document.getElementById('learnedRulesSlotsHtml');
+    const modalBanner = document.getElementById('labModalLearnedBanner');
+
+    const renderSlotLine = (tierKey, label) => {
+      const item = profile[tierKey];
+      if (!item) {
+        return `<div class="learned-slot empty"><b>${label}:</b> Base estándar (sin modificación aprendida)</div>`;
+      }
+      const pfTxt = item.metrics ? `PF ${item.metrics.profitFactor} · Exp ${item.metrics.expectancyR}R` : 'Activa';
+      return `
+        <div class="learned-slot active-${tierKey}">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <span><b>${label}:</b> ${item.summary}</span>
+            <button type="button" class="btn-slot-clear" onclick="window.clearLearnedRuleTier('${label}')" title="Quitar regla de ${label}">✕</button>
+          </div>
+          <div style="font-size:10px;color:var(--text-muted);margin-top:2px;">Fuente: ${item.name} (${pfTxt})</div>
+        </div>
+      `;
+    };
+
+    const html = renderSlotLine('p1', 'P1') + renderSlotLine('p2', 'P2') + renderSlotLine('p3', 'P3');
+    if (sidebarSlots) sidebarSlots.innerHTML = html;
+    if (modalBanner) {
+      modalBanner.innerHTML = `
+        <div class="learned-modal-grid">
+          ${html}
+        </div>
+      `;
+    }
+  }
+
+  async function executeBacktestSuite(tf) {
+    if (typeof BacktestLab === 'undefined') return;
+    const targetTf = tf || '15m';
+    const sidebarContainer = document.getElementById('btSidebarResultsList');
+    const modalContainer = document.getElementById('labModalResultsContainer');
+
+    if (sidebarContainer) sidebarContainer.innerHTML = `<div class="no-signals">⏳ Simulando hipótesis sobre 1.000 velas de ${targetTf}...</div>`;
+    if (modalContainer) modalContainer.innerHTML = `<div class="no-signals">⏳ Ejecutando walk-forward backtesting vela a vela en ${targetTf}...</div>`;
+
+    // Ensure historical candles are loaded for the chosen timeframe
+    let candles = candleData[targetTf];
+    if (!candles || candles.length < 150) {
+      try {
+        const resp = await fetch(`https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${targetTf}&limit=${MAX_CANDLES}`);
+        const data = await resp.json();
+        const nowMs = Date.now();
+        candles = Array.isArray(data)
+          ? data.map(k => ({
+              time: Math.floor(k[0] / 1000),
+              open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5],
+              closed: Number(k[6]) <= nowMs
+            }))
+          : [];
+        candleData[targetTf] = candles;
+      } catch (e) {
+        candles = [];
+      }
+    }
+
+    // Yield one frame so loading state paints smoothly
+    await new Promise(r => setTimeout(r, 40));
+
+    const report = BacktestLab.runSuite(candles, {
+      timeframe: targetTf,
+      customHypotheses: _customHypothesesList
+    });
+    _lastBacktestReport = report;
+
+    renderBacktestResults(report);
+  }
+
+  function renderBacktestResults(report) {
+    const sidebarContainer = document.getElementById('btSidebarResultsList');
+    const modalContainer = document.getElementById('labModalResultsContainer');
+    if (!report || !report.results) return;
+
+    // 1. Sidebar compact cards
+    if (sidebarContainer) {
+      sidebarContainer.innerHTML = report.results.map(r => {
+        const m = r.metrics;
+        const isBase = r.hypothesisId === 'baseline';
+        const isRec = r.learning.verdict === 'recommended';
+        const tier = r.learning.recommendedTier || 'P2';
+        const badgeHtml = isBase
+          ? '<span class="bt-verdict-badge base">BASELINE</span>'
+          : isRec
+          ? `<span class="bt-verdict-badge win">✓ RECOMENDADA (${tier})</span>`
+          : '<span class="bt-verdict-badge rej">DESCARTADA</span>';
+
+        return `
+          <div class="bt-hyp-card ${isRec ? 'recommended' : isBase ? 'baseline' : ''}">
+            <div class="bt-hyp-top">
+              <span class="bt-hyp-title">${r.name}</span>
+              ${badgeHtml}
+            </div>
+            <div class="bt-metrics-mini">
+              <div><span>PF</span><b style="color:${m.profitFactor >= 1.3 ? '#00e676' : m.profitFactor >= 1.0 ? '#ffd700' : '#ff7b72'}">${m.profitFactor}</b></div>
+              <div><span>Expectancy</span><b style="color:${m.expectancyR > 0 ? '#00e676' : '#ff7b72'}">${m.expectancyR}R</b></div>
+              <div><span>Max DD</span><b style="color:#ff7b72">$${m.maxDrawdownUsd}</b></div>
+              <div><span>WR / N</span><b>${m.winRate}% (${m.totalTrades})</b></div>
+            </div>
+            <div class="bt-hyp-diag">${r.learning.diagnosis}</div>
+            ${!isBase && m.totalTrades >= 2 ? `
+              <div class="bt-apply-actions">
+                <button type="button" class="btn-apply-tier ${tier === 'P1' ? 'primary' : ''}" onclick="window.applyHypothesisToTier('${r.hypothesisId}', 'P1')">Aplicar P1</button>
+                <button type="button" class="btn-apply-tier ${tier === 'P2' ? 'primary' : ''}" onclick="window.applyHypothesisToTier('${r.hypothesisId}', 'P2')">Aplicar P2</button>
+                <button type="button" class="btn-apply-tier ${tier === 'P3' ? 'primary' : ''}" onclick="window.applyHypothesisToTier('${r.hypothesisId}', 'P3')">Aplicar P3</button>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    // 2. Full Modal Comparative Table
+    if (modalContainer) {
+      const rowsHtml = report.results.map(r => {
+        const m = r.metrics;
+        const isBase = r.hypothesisId === 'baseline';
+        const isRec = r.learning.verdict === 'recommended';
+        const recTier = r.learning.recommendedTier || 'P2';
+        return `
+          <tr class="${isRec ? 'row-recommended' : isBase ? 'row-baseline' : ''}">
+            <td>
+              <div style="font-weight:700;color:var(--text-primary);font-size:12.5px;">${r.name}</div>
+              <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">${r.rationale || ''}</div>
+              <div style="font-size:10.5px;color:${isRec ? '#00e676' : 'var(--text-muted)'};margin-top:3px;">${r.learning.diagnosis}</div>
+            </td>
+            <td class="mono-cell">${m.totalTrades} <span style="color:var(--text-muted);font-size:10px;">(${m.winRate}%)</span></td>
+            <td class="mono-cell" style="color:${m.profitFactor >= 1.3 ? '#00e676' : m.profitFactor >= 1.0 ? '#ffd700' : '#ff7b72'};font-weight:700;">${m.profitFactor}</td>
+            <td class="mono-cell" style="color:${m.expectancyR > 0 ? '#00e676' : '#ff7b72'};font-weight:700;">${m.expectancyR}R <span style="font-size:10px;color:var(--text-muted);">($${m.expectancyUsd})</span></td>
+            <td class="mono-cell" style="color:#ff7b72;">$${m.maxDrawdownUsd} <span style="font-size:10px;">(${m.maxDrawdownPct}%)</span></td>
+            <td class="mono-cell" style="color:${m.netPnl >= 0 ? '#00e676' : '#ff7b72'};font-weight:700;">${m.netPnl >= 0 ? '+' : ''}$${m.netPnl}</td>
+            <td>
+              ${isBase ? '<span class="bt-verdict-badge base">CONTROL</span>' : `
+                <div style="display:flex;flex-direction:column;gap:4px;">
+                  <span class="bt-verdict-badge ${isRec ? 'win' : 'rej'}">${isRec ? `Sugerido: ${recTier}` : 'Bajo Edge'}</span>
+                  <div style="display:flex;gap:3px;">
+                    <button type="button" class="btn-apply-tier ${recTier === 'P1' ? 'primary' : ''}" onclick="window.applyHypothesisToTier('${r.hypothesisId}', 'P1')">P1</button>
+                    <button type="button" class="btn-apply-tier ${recTier === 'P2' ? 'primary' : ''}" onclick="window.applyHypothesisToTier('${r.hypothesisId}', 'P2')">P2</button>
+                    <button type="button" class="btn-apply-tier ${recTier === 'P3' ? 'primary' : ''}" onclick="window.applyHypothesisToTier('${r.hypothesisId}', 'P3')">P3</button>
+                  </div>
+                </div>
+              `}
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      modalContainer.innerHTML = `
+        <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:8px;">
+          Simulación completada en <b>${report.timeframe}</b> (${report.testedCandles} velas cerradas · Capital base $20 x20 lev · Comisiones Taker 0.04% incluidas).
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="bt-comp-table">
+            <thead>
+              <tr>
+                <th>Hipótesis &amp; Diagnóstico de Aprendizaje</th>
+                <th>Trades (WR)</th>
+                <th>Profit Factor</th>
+                <th>Expectancy</th>
+                <th>Max Drawdown</th>
+                <th>Net PnL</th>
+                <th>Incorporar en</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      `;
+    }
+  }
+
+  window.applyHypothesisToTier = async function (hypothesisId, tier) {
+    if (!_lastBacktestReport || typeof BacktestLab === 'undefined') return;
+    const found = _lastBacktestReport.results.find(r => r.hypothesisId === hypothesisId);
+    if (!found) return;
+
+    BacktestLab.incorporateHypothesis(found, tier);
+    renderLearnedRulesUI();
+    runAnalysis(currentTimeframe);
+    playSignalSound('medium');
+
+    // Persist asynchronously to server if available
+    try {
+      await fetch('/api/backtest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'apply_rule', hypothesis: found, tier })
+      });
+    } catch (e) { /* client localStorage already persisted */ }
+  };
+
+  window.clearLearnedRuleTier = async function (tier) {
+    if (typeof BacktestLab === 'undefined') return;
+    BacktestLab.clearLearnedTier(tier);
+    renderLearnedRulesUI();
+    runAnalysis(currentTimeframe);
+    try {
+      await fetch('/api/backtest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'clear_rules', tier })
+      });
+    } catch (e) { /* ignore */ }
+  };
+
+  function setupSentinelAndBacktestLab() {
+    // News Sentinel Controls
+    const sentinelRefreshBtn = document.getElementById('sentinelRefreshBtn');
+    const toggleSentinelActive = document.getElementById('toggle-sentinel-active');
+    const toggleSentinelLock = document.getElementById('toggle-sentinel-lock');
+
+    if (typeof NewsSentinel !== 'undefined') {
+      const sCfg = NewsSentinel.getConfig();
+      if (toggleSentinelActive) toggleSentinelActive.checked = sCfg.enabled !== false;
+      if (toggleSentinelLock) toggleSentinelLock.checked = sCfg.strictP1Lock !== false;
+
+      if (sentinelRefreshBtn) {
+        sentinelRefreshBtn.addEventListener('click', async () => {
+          sentinelRefreshBtn.textContent = '⌛...';
+          await NewsSentinel.refresh({ force: true, macroFallback: _macroNewsItems });
+          sentinelRefreshBtn.textContent = '↻ Escanear';
+          renderNewsSentinelUI();
+          runAnalysis(currentTimeframe);
+        });
+      }
+      if (toggleSentinelActive) {
+        toggleSentinelActive.addEventListener('change', (e) => {
+          NewsSentinel.updateConfig({ enabled: e.target.checked });
+          runAnalysis(currentTimeframe);
+        });
+      }
+      if (toggleSentinelLock) {
+        toggleSentinelLock.addEventListener('change', (e) => {
+          NewsSentinel.updateConfig({ strictP1Lock: e.target.checked });
+          runAnalysis(currentTimeframe);
+        });
+      }
+    }
+
+    // Backtest Lab Controls (Sidebar + Full Modal)
+    const labModalOverlay = document.getElementById('labModalOverlay');
+    const labModalOpenBtn = document.getElementById('labModalOpenBtn');
+    const btOpenFullLabBtn = document.getElementById('btOpenFullLabBtn');
+    const labModalClose = document.getElementById('labModalClose');
+    const btRunSuiteSidebarBtn = document.getElementById('btRunSuiteSidebarBtn');
+    const btSidebarTfSelect = document.getElementById('btSidebarTfSelect');
+    const btModalTfSelect = document.getElementById('btModalTfSelect');
+    const btModalRunBtn = document.getElementById('btModalRunBtn');
+    const btAutoLearnBestBtn = document.getElementById('btAutoLearnBestBtn');
+    const btResetLearnedSidebarBtn = document.getElementById('btResetLearnedSidebarBtn');
+    const btModalResetAllBtn = document.getElementById('btModalResetAllBtn');
+    const btRunCustomHypBtn = document.getElementById('btRunCustomHypBtn');
+
+    const openLabModal = () => {
+      if (labModalOverlay) {
+        labModalOverlay.classList.add('visible');
+        renderLearnedRulesUI();
+        if (!_lastBacktestReport) {
+          executeBacktestSuite(btModalTfSelect ? btModalTfSelect.value : '15m');
+        }
+      }
+    };
+
+    if (labModalOpenBtn) labModalOpenBtn.addEventListener('click', openLabModal);
+    if (btOpenFullLabBtn) btOpenFullLabBtn.addEventListener('click', openLabModal);
+    if (labModalClose && labModalOverlay) {
+      labModalClose.addEventListener('click', () => labModalOverlay.classList.remove('visible'));
+      labModalOverlay.addEventListener('click', (e) => {
+        if (e.target === e.currentTarget) labModalOverlay.classList.remove('visible');
+      });
+    }
+
+    if (btRunSuiteSidebarBtn) {
+      btRunSuiteSidebarBtn.addEventListener('click', () => {
+        const tf = btSidebarTfSelect ? btSidebarTfSelect.value : '15m';
+        if (btModalTfSelect) btModalTfSelect.value = tf;
+        executeBacktestSuite(tf);
+      });
+    }
+
+    if (btModalRunBtn) {
+      btModalRunBtn.addEventListener('click', () => {
+        const tf = btModalTfSelect ? btModalTfSelect.value : '15m';
+        if (btSidebarTfSelect) btSidebarTfSelect.value = tf;
+        executeBacktestSuite(tf);
+      });
+    }
+
+    if (btAutoLearnBestBtn) {
+      btAutoLearnBestBtn.addEventListener('click', async () => {
+        if (!_lastBacktestReport) {
+          await executeBacktestSuite(btModalTfSelect ? btModalTfSelect.value : '15m');
+        }
+        if (_lastBacktestReport && _lastBacktestReport.bestHypothesis) {
+          const winner = _lastBacktestReport.bestHypothesis;
+          await window.applyHypothesisToTier(winner.hypothesisId, winner.learning.recommendedTier);
+        }
+      });
+    }
+
+    if (btResetLearnedSidebarBtn) {
+      btResetLearnedSidebarBtn.addEventListener('click', () => window.clearLearnedRuleTier('ALL'));
+    }
+    if (btModalResetAllBtn) {
+      btModalResetAllBtn.addEventListener('click', () => window.clearLearnedRuleTier('ALL'));
+    }
+
+    if (btRunCustomHypBtn) {
+      btRunCustomHypBtn.addEventListener('click', () => {
+        const name = (document.getElementById('custHypName')?.value || 'Hipótesis Custom').trim();
+        const tier = document.getElementById('custHypTier')?.value || 'P2';
+        const trendMode = document.getElementById('custHypTrend')?.value || 'swing_macro';
+        const minVolumeDominance = parseFloat(document.getElementById('custHypVol')?.value) || 52.0;
+        const scheduleMode = document.getElementById('custHypSchedule')?.value || 'ny_london_prime';
+        const minRR = parseFloat(document.getElementById('custHypRR')?.value) || 1.5;
+        const minConfluenceScore = parseInt(document.getElementById('custHypScore')?.value, 10) || 3;
+        const requirePDZone = !!document.getElementById('custHypPD')?.checked;
+        const requireCandlePattern = !!document.getElementById('custHypCandle')?.checked;
+
+        const customHyp = {
+          id: `custom_${Date.now()}`,
+          name: `★ ${name}`,
+          category: tier,
+          targetPriority: tier,
+          rationale: `Hipótesis personalizada (${tier}): Tendencia=${trendMode}, Vol≥${minVolumeDominance}%, Horario=${scheduleMode}, R:R≥${minRR}.`,
+          params: {
+            ...BacktestLab.BASELINE_RULES.params,
+            trendMode,
+            minVolumeDominance,
+            scheduleMode,
+            minRR,
+            minConfluenceScore,
+            requirePDZone,
+            requireCandlePattern
+          }
+        };
+
+        _customHypothesesList = [customHyp, ..._customHypothesesList.slice(0, 3)];
+        const tf = btModalTfSelect ? btModalTfSelect.value : '15m';
+        executeBacktestSuite(tf);
+      });
+    }
+  }
 
   document.addEventListener('DOMContentLoaded', init);
 })();

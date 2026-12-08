@@ -18,6 +18,8 @@ const { analyzeORB } = require('./orb/orbEngine');
 const { SignalHistory } = require('./signalHistory');
 const { TradeSimulator } = require('./simulator');
 const { getMacroNews } = require('./news');
+const { getNewsSentinelReport, applyNewsConfluenceToSignal } = require('./newsSentinel');
+const { BacktestLab, loadServerLearnedRules, saveServerLearnedRules, runServerBacktest } = require('./backtester');
 
 const app = express();
 const server = http.createServer(app);
@@ -79,6 +81,61 @@ app.get('/api/news', async (req, res) => {
   }
 });
 
+// API endpoint for BTCUSDT Intraday News & Volatility Sentinel (Direct + Indirect P1/P2/P3)
+app.get('/api/news-sentinel', async (req, res) => {
+  try {
+    const forceRefresh = req.query.refresh === '1';
+    const report = await getNewsSentinelReport({ forceRefresh });
+    latestNewsSentinel = report;
+    res.json(report);
+  } catch (err) {
+    console.error('Error serving /api/news-sentinel:', err.message);
+    res.status(500).json({ error: 'Failed to retrieve BTCUSDT news sentinel report' });
+  }
+});
+
+// API endpoints for Historical Backtesting, Hypothesis Comparison & P1/P2/P3 Learning
+app.get('/api/backtest', async (req, res) => {
+  try {
+    const tf = req.query.timeframe || '15m';
+    const candles = candleData[tf] && candleData[tf].length >= 120 ? candleData[tf] : null;
+    const report = await runServerBacktest({ candles, timeframe: tf });
+    res.json({ report, learnedProfile: loadServerLearnedRules() });
+  } catch (err) {
+    console.error('Error in GET /api/backtest:', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/backtest', async (req, res) => {
+  try {
+    const body = req.body || {};
+    if (body.action === 'apply_rule' && body.hypothesis) {
+      const updated = BacktestLab.incorporateHypothesis(body.hypothesis, body.tier);
+      const persisted = saveServerLearnedRules(updated);
+      return res.json({ success: true, learnedProfile: persisted });
+    }
+    if (body.action === 'clear_rules') {
+      const cleared = BacktestLab.clearLearnedTier(body.tier || 'ALL');
+      const persisted = saveServerLearnedRules(cleared);
+      return res.json({ success: true, learnedProfile: persisted });
+    }
+    const tf = body.timeframe || '15m';
+    const candles = Array.isArray(body.candles) && body.candles.length >= 120
+      ? body.candles
+      : (candleData[tf] && candleData[tf].length >= 120 ? candleData[tf] : null);
+    const report = await runServerBacktest({
+      candles,
+      timeframe: tf,
+      customHypotheses: Array.isArray(body.customHypotheses) ? body.customHypotheses : []
+    });
+    res.json({ report, learnedProfile: loadServerLearnedRules() });
+  } catch (err) {
+    console.error('Error in POST /api/backtest:', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // API endpoint for signal history
 app.get('/api/signals/history', (req, res) => {
   const limit = parseInt(req.query.limit) || 50;
@@ -110,6 +167,15 @@ const MAX_CANDLES = 1000;
 
 // Store higher timeframe analysis for context
 let htfAnalysis = { '4h': null, '1d': null };
+let latestNewsSentinel = null;
+
+async function refreshNewsSentinelBackground() {
+  try {
+    latestNewsSentinel = await getNewsSentinelReport();
+  } catch (err) {
+    console.warn('Background News Sentinel refresh warning:', err.message);
+  }
+}
 
 const binance = new BinanceClient();
 
@@ -216,14 +282,39 @@ function performAnalysis(timeframe) {
     }
   }
 
-  // Merge and rank signals by Priority Hierarchy (P1 > P2 > P3) without strategy collisions
-  const signals = [...smcSignals, ...(timeframe === '1m' || timeframe === '5m' || timeframe === '15m' ? orb.signals : [])]
+  // Merge, apply Learned Backtest Rules (P1/P2/P3) + BTCUSDT News Sentinel Confluences (P1/P2/P3), and rank
+  const rawMerged = [...smcSignals, ...(timeframe === '1m' || timeframe === '5m' || timeframe === '15m' ? orb.signals : [])];
+  const afterLearned = BacktestLab.applyLearnedRulesBatch(rawMerged, {
+    candles,
+    structure,
+    volume,
+    pd,
+    patterns
+  });
+  const signals = afterLearned
+    .map(sig => latestNewsSentinel ? applyNewsConfluenceToSignal(sig, latestNewsSentinel) : sig)
+    .filter(Boolean)
     .sort((a, b) => (b.rankScore || 0) - (a.rankScore || 0));
 
   // Multi-timeframe summary
   const mtfSummary = getMTFSummary();
 
-  return { structure, obs, fvgs, liquidity, pd, signals, smcSignals, orb, session, volume, patterns, mtfSummary };
+  return {
+    structure,
+    obs,
+    fvgs,
+    liquidity,
+    pd,
+    signals,
+    smcSignals,
+    orb,
+    session,
+    volume,
+    patterns,
+    mtfSummary,
+    newsSentinel: latestNewsSentinel,
+    learnedProfile: BacktestLab.getLearnedProfile()
+  };
 }
 
 function getMTFSummary() {
@@ -402,6 +493,8 @@ async function startStreaming() {
 
 // Start the server
 initializeData().then(() => {
+  refreshNewsSentinelBackground();
+  setInterval(refreshNewsSentinelBackground, 5 * 60 * 1000);
   startStreaming();
   server.listen(PORT, () => {
     console.log(`SMC Trading App running on http://localhost:${PORT}`);
