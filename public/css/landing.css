@@ -707,7 +707,7 @@ body {
 
 @media (max-width: 480px) {
   .hero-title {
-    font-size: 28px;
+    font-size: 26px;
   }
   .logo-text {
     font-size: 22px;
@@ -716,6 +716,33 @@ body {
     font-size: 11px;
   }
   .capture-box {
-    padding: 20px;
+    padding: 18px 16px;
+  }
+  .header-badge-wrap {
+    gap: 6px !important;
+  }
+  .landing-academy-btn {
+    padding: 5px 10px;
+    font-size: 11px;
+  }
+  .live-indicator {
+    padding: 5px 9px;
+  }
+  .indicator-text {
+    font-size: 10px;
+  }
+  .academy-promo-card {
+    padding: 18px 16px;
+  }
+  .academy-promo-cta {
+    width: 100%;
+    justify-content: center;
+    margin-left: 0 !important;
+    margin-top: 8px;
+  }
+  .lead-magnet-banner {
+    flex-direction: column;
+    text-align: center;
+    padding: 16px;
   }
 }

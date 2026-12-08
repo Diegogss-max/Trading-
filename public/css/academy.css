@@ -219,7 +219,30 @@ footer button { background: none; border: none; color: var(--tx2); text-decorati
 
 @media (max-width: 780px) {
   .figs.two, .mock-body { grid-template-columns: 1fr; }
-  .hero h1 { font-size: 22px; }
-  .panel { padding: 16px; }
-  .ac-header { padding: 10px 14px; }
+  .hero { padding: 18px 16px; border-radius: 14px; }
+  .hero h1 { font-size: 20px; }
+  .hero p { font-size: 13.5px; }
+  .stats-strip { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .stat-box { min-width: 0; padding: 8px 6px; }
+  .stat-box .val { font-size: 16px; }
+  .panel { padding: 15px 14px; border-radius: 14px; }
+  .ac-header { padding: 10px 12px; gap: 10px; }
+  .ac-brand { width: 100%; justify-content: space-between; }
+  .ac-nav {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .ac-nav::-webkit-scrollbar { display: none; }
+  .ac-btn { white-space: nowrap; flex-shrink: 0; padding: 7px 12px; font-size: 12px; }
+  .labs-grid, .grid { grid-template-columns: 1fr; }
+  .ready.prestige-diploma { flex-direction: column; align-items: flex-start; padding: 16px; gap: 14px; }
+  .ready.prestige-diploma .ac-btn.gold { width: 100%; justify-content: center; }
+  .exam-card { padding: 16px; }
+  .exam-card .ac-btn.gold { width: 100%; justify-content: center; }
+  .sim-controls .ac-btn { flex: 1 1 calc(50% - 8px); justify-content: center; }
+  .nav-row .ac-btn { flex: 1 1 auto; justify-content: center; }
 }

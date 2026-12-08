@@ -2668,5 +2668,431 @@ body {
   }
 }
 
+/* =========================================================================
+   MOBILE APP EXPERIENCE (<= 768px) — DESKTOP (> 768px) REMAINS 100% INTACT
+   ========================================================================= */
+
+/* Hidden by default on PC */
+.mobile-bottom-nav {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  html, body {
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    overflow: hidden !important;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .app-container {
+    height: 100dvh !important;
+    min-height: 100dvh !important;
+    max-height: 100dvh !important;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden !important;
+  }
+
+  /* Compact 2-Row Mobile Header */
+  .app-header {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    padding: 7px 10px !important;
+    gap: 7px !important;
+    min-height: unset !important;
+  }
+
+  .header-left {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    flex-wrap: nowrap !important;
+    gap: 8px !important;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .brand-logo {
+    width: 31px;
+    height: 31px;
+    border-radius: 8px;
+  }
+
+  .brand-logo-svg {
+    width: 26px;
+    height: 26px;
+  }
+
+  .asset-dropdown-trigger {
+    height: 31px;
+    padding: 0 8px;
+    gap: 5px;
+    font-size: 11.5px;
+  }
+
+  .asset-tag {
+    display: none;
+  }
+
+  .asset-dropdown-menu {
+    min-width: 215px;
+    z-index: 500;
+  }
+
+  .price-cluster {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding-left: 2px;
+  }
+
+  .price-display {
+    font-size: 14.5px !important;
+    letter-spacing: -0.4px;
+  }
+
+  .price-change {
+    font-size: 10px;
+    padding: 2px 5px;
+  }
+
+  /* Hide verbose middle pill in mobile header (info lives in Mercado tab & ticker) */
+  .header-center {
+    display: none !important;
+  }
+
+  /* Second Row: Timeframes on left, Icon Actions on right */
+  .header-right {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    width: 100% !important;
+    gap: 6px !important;
+    padding-top: 2px;
+  }
+
+  .timeframe-selector {
+    flex: 1 1 auto !important;
+    display: grid !important;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 2px;
+    padding: 2px;
+  }
+
+  .timeframe-selector button {
+    padding: 5px 0 !important;
+    font-size: 11px !important;
+    text-align: center;
+  }
+
+  .header-actions {
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .btn-icon-tool {
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+  }
+
+  .academy-crest-link {
+    height: 30px;
+    padding: 0 7px;
+  }
+
+  .academy-crest-link.certified {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+  }
+
+  .sidebar-collapse-btn {
+    display: none !important;
+  }
+
+  /* Ultra-compact Ticker & Banners on Mobile */
+  .smc-ticker-bar {
+    padding: 4px 10px !important;
+    min-height: 26px !important;
+    gap: 6px !important;
+    flex-shrink: 0;
+  }
+
+  .ticker-label,
+  .ticker-divider,
+  .ticker-score-badge {
+    display: none !important;
+  }
+
+  .ticker-message {
+    font-size: 10.5px !important;
+  }
+
+  #diagOpenBtn {
+    margin-left: 4px !important;
+    padding: 2px 7px !important;
+    font-size: 10px !important;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .macro-warning-banner {
+    padding: 6px 10px;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .macro-warn-text {
+    font-size: 10.5px;
+    line-height: 1.3;
+  }
+
+  .academy-onboard-banner {
+    padding: 6px 10px;
+    font-size: 11px;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .academy-onboard-icon {
+    display: none;
+  }
+
+  .academy-onboard-cta {
+    padding: 4px 9px;
+    font-size: 10.5px;
+    white-space: nowrap;
+  }
+
+  /* Main Content Area (Fills exact space between Header/Ticker and Bottom Nav) */
+  .main-content {
+    flex: 1 1 auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    min-height: 0 !important;
+    height: auto !important;
+    overflow: hidden !important;
+    position: relative !important;
+  }
+
+  /* Default Mobile View = Full-Height Interactive Chart */
+  .chart-container-wrapper {
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    height: 100% !important;
+    min-height: 0 !important;
+  }
+
+  .chart-container {
+    width: 100% !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    border-bottom: none !important;
+  }
+
+  .panel-sidebar {
+    display: none !important;
+    position: static !important;
+    width: 100% !important;
+    height: 100% !important;
+    border-left: none !important;
+    border-top: none !important;
+    box-shadow: none !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 18px;
+  }
+
+  /* Hide duplicate internal hub tab bar on mobile (Bottom Nav controls tabs directly) */
+  .hub-tabs-nav {
+    display: none !important;
+  }
+
+  /* When user taps Señales / Mercado / Macro / Capas on Bottom Nav */
+  .app-container.mobile-hub-open .chart-container-wrapper {
+    display: none !important;
+  }
+
+  .app-container.mobile-hub-open .panel-sidebar {
+    display: flex !important;
+    flex: 1 1 auto !important;
+  }
+
+  .hub-tab-pane[data-hub-pane="news"] .macro-news-container {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  /* Touch-friendly cards & grids inside Mobile Hub */
+  .hub-tab-pane .panel-section {
+    padding: 14px;
+  }
+
+  .mtf-grid {
+    grid-template-columns: repeat(3, 1fr) !important;
+    gap: 8px;
+  }
+
+  .control-toggles {
+    grid-template-columns: 1fr 1fr;
+    gap: 12px 10px;
+  }
+
+  .toggle-control {
+    font-size: 12.5px;
+    padding: 3px 0;
+  }
+
+  .btn-filter-conf {
+    padding: 5px 10px;
+    font-size: 10.5px;
+  }
+
+  .btn-entered {
+    width: 100%;
+    padding: 10px 16px;
+    font-size: 13px;
+  }
+
+  .trade-actions button {
+    flex: 1 1 calc(50% - 6px);
+    text-align: center;
+    justify-content: center;
+    padding: 8px 10px;
+    font-size: 11px;
+  }
+
+  /* Modals as Clean Bottom-Friendly Sheets on Mobile */
+  .guide-modal {
+    width: 95% !important;
+    max-height: 86dvh !important;
+    border-radius: 14px;
+  }
+
+  .guide-header {
+    padding: 13px 16px;
+  }
+
+  .guide-header h2 {
+    font-size: 14.5px;
+  }
+
+  .guide-body {
+    padding: 15px;
+  }
+
+  /* Prevent iOS Safari auto-zoom on inputs (<16px zooms page) */
+  input[type="text"],
+  input[type="number"],
+  input[type="email"],
+  select {
+    font-size: 16px !important;
+  }
+
+  .orb-tz-select {
+    font-size: 13px !important;
+    padding: 8px 10px;
+  }
+
+  /* Native Mobile Bottom Navigation Bar */
+  .mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    align-items: center;
+    background: rgba(13, 17, 23, 0.96);
+    border-top: 1px solid rgba(48, 54, 61, 0.85);
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+    flex-shrink: 0;
+    z-index: 300;
+    backdrop-filter: blur(14px);
+  }
+
+  .mob-nav-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 4px 2px;
+    background: transparent;
+    border: none;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: color 0.16s ease, transform 0.12s ease;
+    position: relative;
+  }
+
+  .mob-nav-btn:active {
+    transform: scale(0.94);
+  }
+
+  .mob-nav-btn.active {
+    color: var(--accent-blue);
+  }
+
+  .mob-nav-btn.active::before {
+    content: '';
+    position: absolute;
+    top: -6px;
+    left: 26%;
+    right: 26%;
+    height: 2px;
+    border-radius: 0 0 3px 3px;
+    background: var(--accent-blue);
+    box-shadow: 0 0 8px rgba(88, 166, 255, 0.65);
+  }
+
+  .mob-nav-icon-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .mob-nav-badge {
+    position: absolute;
+    top: -5px;
+    right: -10px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 4px;
+    border-radius: 10px;
+    background: var(--accent-blue);
+    color: #fff;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 0 0 2px #0d1117;
+  }
+}
+
+@media (max-width: 390px) {
+  .academy-crest-link .academy-prog-pill {
+    display: none;
+  }
+  .academy-crest-link {
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+  .price-change {
+    display: none;
+  }
+}
+
+
 
 

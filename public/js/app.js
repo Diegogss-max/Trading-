@@ -183,7 +183,9 @@
         if (chart) {
           setTimeout(() => {
             const c = document.getElementById('chartContainer');
-            if (c && chart) chart.applyOptions({ width: c.clientWidth, height: c.clientHeight });
+            if (c && chart && c.clientWidth > 0 && c.clientHeight > 0) {
+              chart.applyOptions({ width: c.clientWidth, height: c.clientHeight });
+            }
           }, 60);
         }
       }
@@ -193,7 +195,9 @@
           banner.style.display = 'none';
           sessionStorage.setItem('academyBannerDismissed', 'true');
           const c = document.getElementById('chartContainer');
-          if (c && chart) chart.applyOptions({ width: c.clientWidth, height: c.clientHeight });
+          if (c && chart && c.clientWidth > 0 && c.clientHeight > 0) {
+            chart.applyOptions({ width: c.clientWidth, height: c.clientHeight });
+          }
         });
       }
     } catch (e) {
@@ -237,7 +241,11 @@
       }
     });
     candleSeries = chart.addCandlestickSeries({ upColor: '#26a69a', downColor: '#ef5350', borderUpColor: '#26a69a', borderDownColor: '#ef5350', wickUpColor: '#26a69a', wickDownColor: '#ef5350' });
-    new ResizeObserver(() => chart.applyOptions({ width: container.clientWidth, height: container.clientHeight })).observe(container);
+    new ResizeObserver(() => {
+      if (container.clientWidth > 0 && container.clientHeight > 0) {
+        chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
+      }
+    }).observe(container);
   }
 
   async function loadAllData() {
@@ -805,7 +813,9 @@
     // Show status message when no tracked signals are active
     if (SignalTracker.getActive().length === 0) {
       const hubSignalsBadge = document.getElementById('hubSignalsBadge');
+      const mobSignalsBadge = document.getElementById('mobSignalsBadge');
       if (hubSignalsBadge) hubSignalsBadge.style.display = 'none';
+      if (mobSignalsBadge) mobSignalsBadge.style.display = 'none';
       const sc = document.getElementById('signalsList');
       if (sc) {
         if (signals.outsideKZ && !activeToggles.engineOrb) {
@@ -1343,16 +1353,18 @@
       return b.createdAt - a.createdAt;
     });
 
-    // Update Hub Signals badge counter cleanly
+    // Update Hub & Mobile Signals badge counter cleanly
     const hubSignalsBadge = document.getElementById('hubSignalsBadge');
-    if (hubSignalsBadge) {
+    const mobSignalsBadge = document.getElementById('mobSignalsBadge');
+    [hubSignalsBadge, mobSignalsBadge].forEach(badge => {
+      if (!badge) return;
       if (allActive.length > 0) {
-        hubSignalsBadge.textContent = allActive.length;
-        hubSignalsBadge.style.display = 'inline-flex';
+        badge.textContent = allActive.length;
+        badge.style.display = 'inline-flex';
       } else {
-        hubSignalsBadge.style.display = 'none';
+        badge.style.display = 'none';
       }
-    }
+    });
 
     const sc = document.getElementById('signalsList');
     if (!sc) return;
@@ -1554,24 +1566,75 @@
       });
     }
 
-    // Right Hub Tabs (Señales | Mercado | Macro | Capas) & Sidebar Collapse
+    // Right Hub Tabs (Señales | Mercado | Macro | Capas) & Mobile Bottom App Nav
     const hubTabsNav = document.getElementById('hubTabsNav');
-    if (hubTabsNav) {
-      const savedHubTab = localStorage.getItem('active_hub_tab');
-      const activateHubTab = (tabKey) => {
+    const mobileBottomNav = document.getElementById('mobileBottomNav');
+    const appContainerEl = document.getElementById('appContainer');
+
+    const activateHubTab = (tabKey) => {
+      if (hubTabsNav) {
         hubTabsNav.querySelectorAll('.hub-tab-btn').forEach(btn => {
           btn.classList.toggle('active', btn.dataset.hubTab === tabKey);
         });
-        document.querySelectorAll('.hub-tab-pane').forEach(pane => {
-          pane.classList.toggle('active', pane.dataset.hubPane === tabKey);
-        });
-        localStorage.setItem('active_hub_tab', tabKey);
-      };
+      }
+      document.querySelectorAll('.hub-tab-pane').forEach(pane => {
+        pane.classList.toggle('active', pane.dataset.hubPane === tabKey);
+      });
+      localStorage.setItem('active_hub_tab', tabKey);
+    };
+
+    if (hubTabsNav) {
+      const savedHubTab = localStorage.getItem('active_hub_tab');
       if (savedHubTab && document.querySelector(`.hub-tab-pane[data-hub-pane="${savedHubTab}"]`)) {
         activateHubTab(savedHubTab);
       }
       hubTabsNav.querySelectorAll('.hub-tab-btn').forEach(btn => {
-        btn.addEventListener('click', () => activateHubTab(btn.dataset.hubTab));
+        btn.addEventListener('click', () => {
+          activateHubTab(btn.dataset.hubTab);
+          if (mobileBottomNav && window.innerWidth <= 768) {
+            mobileBottomNav.querySelectorAll('.mob-nav-btn').forEach(mb => {
+              mb.classList.toggle('active', mb.dataset.mobView === btn.dataset.hubTab);
+            });
+          }
+        });
+      });
+    }
+
+    // Mobile Native App View Switcher (Gráfico full-screen vs Hub Tabs)
+    if (mobileBottomNav && appContainerEl) {
+      const setMobileView = (viewKey) => {
+        mobileBottomNav.querySelectorAll('.mob-nav-btn').forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.mobView === viewKey);
+        });
+        if (viewKey === 'chart') {
+          appContainerEl.classList.remove('mobile-hub-open');
+          setTimeout(() => {
+            const c = document.getElementById('chartContainer');
+            if (c && chart && c.clientWidth > 0 && c.clientHeight > 0) {
+              chart.applyOptions({ width: c.clientWidth, height: c.clientHeight });
+            }
+          }, 50);
+        } else {
+          appContainerEl.classList.add('mobile-hub-open');
+          activateHubTab(viewKey);
+          const sb = document.getElementById('panelSidebar');
+          if (sb) sb.scrollTop = 0;
+        }
+      };
+
+      mobileBottomNav.querySelectorAll('.mob-nav-btn').forEach(btn => {
+        btn.addEventListener('click', () => setMobileView(btn.dataset.mobView));
+      });
+
+      // Clean reset if user rotates / resizes back to desktop (>768px)
+      window.addEventListener('resize', () => {
+        if (window.innerWidth > 768 && appContainerEl.classList.contains('mobile-hub-open')) {
+          appContainerEl.classList.remove('mobile-hub-open');
+          const c = document.getElementById('chartContainer');
+          if (c && chart && c.clientWidth > 0 && c.clientHeight > 0) {
+            chart.applyOptions({ width: c.clientWidth, height: c.clientHeight });
+          }
+        }
       });
     }
 
