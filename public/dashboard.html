@@ -55,6 +55,7 @@
         </div>
       </div>
       <div class="header-right">
+        <a href="academia.html" class="btn-academy-link" id="academyHeaderBtn" title="Entrena SMC/ICT, ORB y Chartismo con simuladores interactivos">🎓 Academia <span class="academy-prog-pill" id="academyProgPill">0%</span></a>
         <button class="btn-guide" id="soundToggleBtn" title="Activar/Desactivar Sonido de Alerta">🔊 Sonido</button>
         <button class="btn-guide" id="tgBtn" title="Notificaciones Telegram">📨 Telegram</button>
         <button class="btn-guide" id="guideBtn">📖 Guía</button>
@@ -88,6 +89,18 @@
     <div class="macro-warning-banner" id="macroWarningBanner" style="display: none;">
       <span class="macro-warn-icon">⚠️</span>
       <span class="macro-warn-text" id="macroWarningText">ATENCIÓN: Hoy se publican noticias de alto impacto (3 estrellas). ¡Evita operar!</span>
+    </div>
+
+    <!-- Academy Onboarding Recommendation Banner (Dismissible, Free Access) -->
+    <div class="academy-onboard-banner" id="academyOnboardBanner" style="display: none;">
+      <div class="academy-onboard-left">
+        <span class="academy-onboard-icon">🎓</span>
+        <span id="academyOnboardText"><b>¿Primera vez en el gráfico de 1.000 velas?</b> Entrena sin riesgo en la Academia interactiva (Simulador Vela a Vela, SMC/ICT, ORB y Chartismo) para entender cada señal.</span>
+      </div>
+      <div class="academy-onboard-actions">
+        <a href="academia.html" class="academy-onboard-cta">Entrenar en la Academia →</a>
+        <button class="academy-onboard-close" id="academyOnboardClose" title="Ocultar sugerencia">✕</button>
+      </div>
     </div>
 
     <div class="main-content">
@@ -370,6 +383,11 @@
         <button class="guide-close" id="guideClose">✕</button>
       </div>
       <div class="guide-body">
+        <div class="guide-section" style="background:linear-gradient(135deg,rgba(88,166,255,0.14),rgba(255,215,0,0.09));border:1px solid rgba(255,215,0,0.35);padding:14px;border-radius:10px;">
+          <h3 style="color:#ffd700;margin-bottom:6px;">🎓 ¿Eres nuevo o quieres practicar sin riesgo?</h3>
+          <p style="margin-bottom:10px;">Creamos una <b>Academia Interactiva</b> aparte del gráfico con lecciones visuales de <b>SMC/ICT, ORB 15m▸5m▸1m y Chartismo</b>, además de 3 juegos prácticos: <i>Caza en el Gráfico</i>, <i>Simulador Vela a Vela</i> y <i>Entrenador de esta Interfaz</i>.</p>
+          <a href="academia.html" style="display:inline-block;background:linear-gradient(135deg,#b8860b,#ffd700);color:#1a1200;font-weight:800;padding:8px 16px;border-radius:8px;text-decoration:none;font-size:13px;">🎮 Abrir Academia Interactiva →</a>
+        </div>
         <div class="guide-section">
           <h3>🎯 Temporalidad Recomendada</h3>
           <p><b>15 minutos</b> es tu sweet spot. Balance perfecto entre velocidad y precisión. Los Order Blocks y FVGs son respetados, y puedes operar varias veces al día.</p>

@@ -112,6 +112,7 @@
       if (app) app.style.display = 'flex';
       createChart();
       setupEventListeners();
+      initAcademyStatus();
       loadAllData();
       renderTracker();
       renderMyTrades();
@@ -127,6 +128,61 @@
         }, 1200);
       }
     }, 4000);
+  }
+
+  function initAcademyStatus() {
+    try {
+      const TOTAL_UNITS = 15; // 12 lessons + 3 interactive labs
+      const raw = JSON.parse(localStorage.getItem('forbes_academy_v1') || '{}');
+      const mods = raw.modules || {};
+      const labs = raw.labs || {};
+      const exam = raw.exam || null;
+
+      const modDone = Object.values(mods).filter(m => m && m.done).length;
+      const labDone = (labs.clickDone ? 1 : 0) + (Object.keys(labs.simDone || {}).length >= 2 ? 1 : 0) + (labs.uiDone ? 1 : 0);
+      const pct = Math.min(100, Math.round(((modDone + labDone) / TOTAL_UNITS) * 100));
+      const isCertified = !!(exam && exam.passed);
+
+      const headerBtn = document.getElementById('academyHeaderBtn');
+      const pill = document.getElementById('academyProgPill');
+      if (headerBtn && pill) {
+        if (isCertified) {
+          headerBtn.classList.add('certified');
+          headerBtn.innerHTML = '👑 Academia <span class="academy-prog-pill" id="academyProgPill">CERTIFICADO</span>';
+        } else {
+          pill.textContent = `${pct}%`;
+        }
+      }
+
+      const banner = document.getElementById('academyOnboardBanner');
+      const bannerTxt = document.getElementById('academyOnboardText');
+      const closeBtn = document.getElementById('academyOnboardClose');
+      const dismissed = sessionStorage.getItem('academyBannerDismissed') === 'true';
+
+      if (banner && !isCertified && pct < 80 && !dismissed) {
+        if (pct > 0 && bannerTxt) {
+          bannerTxt.innerHTML = `<b>Llevas ${pct}% de preparación en la Academia.</b> Completa los simuladores de SMC/ICT, ORB y Chartismo para certificarte antes de operar fuerte.`;
+        }
+        banner.style.display = 'flex';
+        if (chart) {
+          setTimeout(() => {
+            const c = document.getElementById('chartContainer');
+            if (c && chart) chart.applyOptions({ width: c.clientWidth, height: c.clientHeight });
+          }, 60);
+        }
+      }
+
+      if (closeBtn && banner) {
+        closeBtn.addEventListener('click', () => {
+          banner.style.display = 'none';
+          sessionStorage.setItem('academyBannerDismissed', 'true');
+          const c = document.getElementById('chartContainer');
+          if (c && chart) chart.applyOptions({ width: c.clientWidth, height: c.clientHeight });
+        });
+      }
+    } catch (e) {
+      /* ignore localStorage parse issues */
+    }
   }
 
   function createChart() {

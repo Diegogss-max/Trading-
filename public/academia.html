@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Academia Interactiva — Forbes Secrets</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&family=Playfair+Display:wght@700;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/academy.css">
+</head>
+<body>
+  <header class="ac-header">
+    <div class="ac-brand">
+      <div class="ac-logo">Forbes Secrets<small>ACADEMIA</small></div>
+      <div class="ac-rank-pill" id="headerRankPill">🌱 Novato · 0 XP</div>
+    </div>
+    <nav class="ac-nav">
+      <button class="ac-btn active-tab" data-act="home" id="navHome">📚 Ruta</button>
+      <button class="ac-btn" data-act="lab-click" id="navClick">🎯 Caza en Gráfico</button>
+      <button class="ac-btn" data-act="lab-sim" id="navSim">🕯️ Vela a Vela</button>
+      <button class="ac-btn" data-act="lab-ui" id="navUi">🖥️ Entrenador App</button>
+      <a class="ac-btn gold" href="dashboard.html">📈 Gráfico 1000 Velas</a>
+    </nav>
+  </header>
+
+  <main id="app"></main>
+
+  <footer>
+    <div>Contenido 100% educativo y de entrenamiento sin riesgo. Operar en mercados reales implica riesgo de pérdida de capital.</div>
+    <div style="margin-top:6px;">
+      <a href="index.html" style="text-decoration:underline;margin-right:14px;">Página principal</a>
+      <button data-act="reset">Reiniciar mi progreso</button>
+    </div>
+  </footer>
+
+  <script src="js/academy.js"></script>
+</body>
+</html>
