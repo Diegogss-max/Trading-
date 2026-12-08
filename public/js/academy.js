@@ -971,8 +971,8 @@
     const pill = document.getElementById('headerRankPill');
     if (pill) pill.textContent = `${rk.icon} ${rk.name} · ${xp} XP`;
 
-    const tabMap = { home: 'navHome', lesson: 'navHome', quiz: 'navHome', result: 'navHome', 'lab-click': 'navClick', 'lab-sim': 'navSim', 'lab-ui': 'navUi' };
-    ['navHome', 'navClick', 'navSim', 'navUi'].forEach((id) => {
+    const tabMap = { tour: 'navTour', home: 'navHome', lesson: 'navHome', quiz: 'navHome', result: 'navHome', 'lab-click': 'navClick', 'lab-sim': 'navSim', 'lab-ui': 'navUi' };
+    ['navHome', 'navTour', 'navClick', 'navSim', 'navUi'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.classList.toggle('active-tab', tabMap[view.name] === id);
     });
@@ -1004,6 +1004,7 @@
       <div class="hero-top">
         <div>
           <h1>🎓 Centro de Entrenamiento Forbes Secrets</h1>
+          <button class="ac-btn gold" data-act="tour" style="margin-bottom:12px">🎬 Ver video explicativo (2 min)</button>
           <p>Aprende desde cero y sin tecnicismos intimidantes cómo funcionan <b>SMC + ICT</b>, <b>ORB 15m▸5m▸1m</b> y el <b>Chartismo / Patrones de Velas</b>. Practica en los simuladores interactivos y pasa al <b>gráfico oficial de 1.000 velas</b> listo para dominar el mercado.</p>
         </div>
         <div class="stats-strip">
@@ -1387,10 +1388,72 @@
   // ============================================================
   // Render Principal y Controlador de Eventos
   // ============================================================
+  // ============================================================
+  // VIDEO TOUR: explicación animada con subtítulos y voz opcional
+  // ============================================================
+  const tourScenes = [
+    { title: 'Bienvenido a la Academia Forbes Secrets', visuals: [], narration: 'Bienvenido a la Academia de Forbes Secrets. Aquí aprendes a leer el mercado paso a paso, sin riesgo y sin necesitar experiencia previa. Cuando termines, estarás listo para usar el gráfico oficial de mil velas.' },
+    { title: '1. Aprende a leer velas y tendencia', visuals: [upTrend], narration: 'Empezamos por lo básico: cada vela muestra la batalla entre compradores y vendedores. Una tendencia alcista hace máximos y mínimos cada vez más altos. Eso es la Prioridad Uno de la app: el contexto.' },
+    { title: '2. Estructura: BOS y CHoCH', visuals: [chochSpec], narration: 'Luego aprendes la estructura. Un BOS confirma que la tendencia continúa. Un CHoCH es la primera alerta de que el mercado podría girar. Siempre exigimos que la vela cierre, no solo la mecha.' },
+    { title: '3. Order Blocks: la huella de las ballenas', visuals: [obLesson], narration: 'Un Order Block es la última vela contraria antes de un impulso fuerte. El precio suele volver a esa zona, y ahí buscamos entrar con un stop loss corto.' },
+    { title: '4. Fair Value Gap y liquidez', visuals: [fvgLesson, sweepSpec], narration: 'Los Fair Value Gaps son huecos que el precio suele rellenar. Y los máximos iguales concentran stops: el mercado los barre con una mecha antes de revertir. Aprende a no ser la carnada.' },
+    { title: '5. Premium, descuento y killzones', visuals: [pdSpec], narration: 'Comprar barato y vender caro: en tendencia alcista buscamos compras en descuento. Y operamos en las killzones de Londres y Nueva York, donde hay más volumen real.' },
+    { title: '6. Patrones de velas y chartismo', visuals: [engulfSpec, doubleBottomSpec], narration: 'Envolventes, pin bars, doble piso y hombro cabeza hombro suman confianza como confluencia secundaria. Nunca son una señal por sí solos.' },
+    { title: '7. Estrategia ORB: 15, 5 y 1 minuto', visuals: [orbLesson, orb1mLesson], narration: 'En la estrategia ORB, la primera vela de quince minutos de Nueva York marca el rango. Una ruptura confirmada en cinco minutos define la dirección, y el gatillo se afina en un minuto con retest y stop loss.' },
+    { title: '8. Practica con los simuladores', visuals: [], narration: 'Después practicas sin riesgo: Caza en el Gráfico, donde tocas directamente el Order Block o el FVG; el Simulador Vela a Vela, donde decides cuándo esperar o entrar; y el Entrenador de la Interfaz, que replica las tarjetas reales del dashboard.' },
+    { title: '9. Jerarquía P1, P2, P3 y certificación', visuals: [p1Spec], narration: 'Recuerda: P1 es el filtro macro, P2 es la señal principal y P3 son las confluencias. Gana experiencia, sube de rango, aprueba el examen y entra al gráfico oficial listo para operar con método.' }
+  ];
+  let tourTimer = null;
+  function stopTour() {
+    clearTimeout(tourTimer); tourTimer = null;
+    try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+  }
+  function tourAdvance() {
+    if (!view || view.name !== 'tour') return;
+    if (view.i < tourScenes.length - 1) { view.i++; render(); } else { view.playing = false; render(); }
+  }
+  function tourSchedule() {
+    stopTour();
+    if (!view.playing) return;
+    const sc = tourScenes[view.i];
+    const fallback = Math.max(6000, sc.narration.length * 70);
+    const idx = view.i;
+    if (view.voice && window.speechSynthesis && window.SpeechSynthesisUtterance) {
+      const u = new SpeechSynthesisUtterance(sc.narration);
+      u.lang = 'es-ES'; u.rate = 1;
+      u.onend = () => { if (view.name === 'tour' && view.i === idx && view.playing) { clearTimeout(tourTimer); tourTimer = setTimeout(tourAdvance, 900); } };
+      window.speechSynthesis.speak(u);
+      tourTimer = setTimeout(tourAdvance, fallback + 12000);
+    } else {
+      tourTimer = setTimeout(tourAdvance, fallback);
+    }
+  }
+  function viewTour() {
+    const sc = tourScenes[view.i];
+    const pct = Math.round(((view.i + 1) / tourScenes.length) * 100);
+    const last = view.i === tourScenes.length - 1;
+    return `<div class="panel">
+      <div class="crumb"><span>🎬 Video explicativo · Escena ${view.i + 1} de ${tourScenes.length}</span><span>${view.playing ? '▶ Reproduciendo' : '⏸ En pausa'}</span></div>
+      <h2>${esc(sc.title)}</h2>
+      ${figures(sc.visuals)}
+      <div class="why info" style="font-size:15px;min-height:70px">💬 ${esc(sc.narration)}</div>
+      <div class="progress-wrap"><div class="bar"><i style="width:${pct}%"></i></div></div>
+      <div class="sim-controls">
+        <button class="ac-btn" data-act="tour-prev" ${view.i === 0 ? 'disabled' : ''}>⏮ Anterior</button>
+        <button class="ac-btn primary" data-act="tour-toggle">${view.playing ? '⏸ Pausar' : (last && !view.playing ? '🔄 Ver de nuevo' : '▶ Reproducir')}</button>
+        <button class="ac-btn" data-act="tour-next" ${last ? 'disabled' : ''}>Siguiente ⏭</button>
+        <button class="ac-btn ${view.voice ? 'active-tab' : ''}" data-act="tour-voice">${view.voice ? '🔊 Voz activada' : '🔇 Activar voz'}</button>
+        <button class="ac-btn gold" data-act="home">🎓 Empezar la Academia</button>
+      </div>
+    </div>`;
+  }
+
   function render() {
+    if (view.name !== 'tour') stopTour();
     updateHeaderStatus();
     const el = app();
     if (!el) return;
+    if (view.name === 'tour') { el.innerHTML = viewTour(); tourSchedule(); return; }
     if (view.name === 'lesson') el.innerHTML = viewLesson();
     else if (view.name === 'quiz') el.innerHTML = viewQuiz();
     else if (view.name === 'result') el.innerHTML = viewResult();
@@ -1482,6 +1545,13 @@
     const act = t.dataset.act;
 
     if (act === 'home') view = { name: 'home' };
+    else if (act === 'tour') view = { name: 'tour', i: 0, playing: true, voice: false };
+    else if (act === 'tour-toggle') {
+      if (!view.playing && view.i === tourScenes.length - 1) view.i = 0;
+      view.playing = !view.playing;
+    } else if (act === 'tour-next') { if (view.i < tourScenes.length - 1) view.i++; }
+    else if (act === 'tour-prev') { if (view.i > 0) view.i--; }
+    else if (act === 'tour-voice') view.voice = !view.voice;
     else if (act === 'open') view = { name: 'lesson', id: t.dataset.id, i: 0 };
     else if (act === 'next') view.i++;
     else if (act === 'prev') view.i--;
@@ -1580,6 +1650,7 @@
 
   function init() {
     document.addEventListener('click', onClick);
+    if (/[?&]tour=1/.test(location.search)) view = { name: 'tour', i: 0, playing: false, voice: false };
     render();
   }
 
