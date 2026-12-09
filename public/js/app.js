@@ -943,13 +943,18 @@
       }
     }
 
-    // KILLZONES - Shaded background areas for intraday timeframes
+    // KILLZONES - Unified Open / Close format & consistent color per session (Asia, London, NY)
     if (activeToggles.kz && currentTimeframe !== '4h' && currentTimeframe !== '1d') {
       const KZ_DEFS = [
-        { startUTC: 0,  endUTC: 6,  label: 'Asian KZ',     color: 'rgba(0,188,212,0.06)',  borderColor: 'rgba(0,188,212,0.35)',  markerColor: '#00bcd4' },
-        { startUTC: 7,  endUTC: 10, label: 'London Open',  color: 'rgba(33,150,243,0.06)', borderColor: 'rgba(33,150,243,0.35)', markerColor: '#2196f3' },
-        { startUTC: 12, endUTC: 15, label: 'NY Open',      color: 'rgba(255,152,0,0.06)',  borderColor: 'rgba(255,152,0,0.35)',  markerColor: '#ff9800' },
-        { startUTC: 15, endUTC: 17, label: 'London Close', color: 'rgba(171,71,188,0.06)', borderColor: 'rgba(171,71,188,0.35)', markerColor: '#ab47bc' }
+        // Asia (Cyan #00bcd4)
+        { startUTC: 0,  endUTC: 3,  label: 'Asia Open',    color: 'rgba(0,188,212,0.06)',  borderColor: 'rgba(0,188,212,0.38)',  markerColor: '#00bcd4' },
+        { startUTC: 6,  endUTC: 8,  label: 'Asia Close',   color: 'rgba(0,188,212,0.06)',  borderColor: 'rgba(0,188,212,0.38)',  markerColor: '#00bcd4' },
+        // London (Blue #2196f3)
+        { startUTC: 7,  endUTC: 10, label: 'London Open',  color: 'rgba(33,150,243,0.06)', borderColor: 'rgba(33,150,243,0.38)', markerColor: '#2196f3' },
+        { startUTC: 15, endUTC: 17, label: 'London Close', color: 'rgba(33,150,243,0.06)', borderColor: 'rgba(33,150,243,0.38)', markerColor: '#2196f3' },
+        // New York (Orange #ff9800)
+        { startUTC: 12, endUTC: 15, label: 'NY Open',      color: 'rgba(255,152,0,0.06)',  borderColor: 'rgba(255,152,0,0.38)',  markerColor: '#ff9800' },
+        { startUTC: 19, endUTC: 21, label: 'NY Close',     color: 'rgba(255,152,0,0.06)',  borderColor: 'rgba(255,152,0,0.38)',  markerColor: '#ff9800' }
       ];
 
       const kzWindows = [];
@@ -986,7 +991,7 @@
       const pLow  = Math.min(...priceRange.map(c => c.low));
       const pad   = (pHigh - pLow) * 0.05;
 
-      for (const w of kzWindows.slice(-12)) {
+      for (const w of kzWindows.slice(-18)) {
         const kzSeries = chart.addLineSeries({
           color: w.borderColor,
           lineWidth: 1,

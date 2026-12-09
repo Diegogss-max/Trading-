@@ -1277,9 +1277,12 @@ const SMC = (function () {
 
     let kz = null;
     let isKZ = false;
-    if (h >= 2 && h < 5) { kz = 'London Open KZ'; isKZ = true; }
-    else if (h >= 7 && h < 10) { kz = 'NY Open KZ'; isKZ = true; }
-    else if (h >= 10 && h < 12) { kz = 'London Close KZ'; isKZ = true; }
+    if (h >= 0 && h < 3) { kz = 'Asia Open'; isKZ = true; }
+    else if (h >= 6 && h < 8) { kz = 'Asia Close'; isKZ = true; }
+    else if (h >= 7 && h < 10) { kz = 'London Open'; isKZ = true; }
+    else if (h >= 12 && h < 15) { kz = 'NY Open'; isKZ = true; }
+    else if (h >= 15 && h < 17) { kz = 'London Close'; isKZ = true; }
+    else if (h >= 19 && h < 21) { kz = 'NY Close'; isKZ = true; }
 
     return {
       sessionLabel: sessions.join(' / ') || 'Off-hours',

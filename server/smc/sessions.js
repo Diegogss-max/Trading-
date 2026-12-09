@@ -20,9 +20,12 @@ const SESSIONS = {
 };
 
 const KILLZONES = {
-  londonOpen: { start: 2, end: 5, label: 'London Open KZ', color: 'rgba(33, 150, 243, 0.15)' },
-  nyOpen: { start: 7, end: 10, label: 'NY Open KZ', color: 'rgba(255, 152, 0, 0.15)' },
-  londonClose: { start: 10, end: 12, label: 'London Close KZ', color: 'rgba(171, 71, 188, 0.15)' }
+  asiaOpen: { start: 0, end: 3, label: 'Asia Open', color: 'rgba(0, 188, 212, 0.15)' },
+  asiaClose: { start: 6, end: 8, label: 'Asia Close', color: 'rgba(0, 188, 212, 0.15)' },
+  londonOpen: { start: 7, end: 10, label: 'London Open', color: 'rgba(33, 150, 243, 0.15)' },
+  nyOpen: { start: 12, end: 15, label: 'NY Open', color: 'rgba(255, 152, 0, 0.15)' },
+  londonClose: { start: 15, end: 17, label: 'London Close', color: 'rgba(33, 150, 243, 0.15)' },
+  nyClose: { start: 19, end: 21, label: 'NY Close', color: 'rgba(255, 152, 0, 0.15)' }
 };
 
 function getCurrentSession() {
