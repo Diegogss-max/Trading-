@@ -163,7 +163,7 @@
           <button class="btn-icon-tool" id="soundToggleBtn" title="Activar/Desactivar Sonido de Alerta"
             aria-label="Sonido">🔊</button>
           <button class="btn-icon-tool" id="labModalOpenBtn"
-            title="Laboratorio de Backtesting, Hipótesis y Aprendizaje P1/P2/P3" aria-label="Backtest Lab">🧪</button>
+            title="Evidencia Histórica &amp; Diagnóstico Estadístico para tu Análisis en Vivo" aria-label="Análisis Estadístico">🔬</button>
           <button class="btn-icon-tool" id="tgBtn" title="Notificaciones Telegram" aria-label="Telegram">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9"
               stroke-linecap="round" stroke-linejoin="round">
@@ -245,8 +245,8 @@
           <button type="button" class="hub-tab-btn" data-hub-tab="news" title="Centinela Noticias BTCUSDT &amp; Calendario Macro">
             <span>Noticias</span>
           </button>
-          <button type="button" class="hub-tab-btn" data-hub-tab="lab" title="Backtesting, Iteración de Hipótesis y Aprendizaje P1/P2/P3">
-            <span>Lab IA</span>
+          <button type="button" class="hub-tab-btn" data-hub-tab="lab" title="Evidencia Histórica de las últimas 1.000 velas para apoyar tu Análisis en Vivo">
+            <span>Análisis</span>
           </button>
           <button type="button" class="hub-tab-btn" data-hub-tab="layers" title="Capas Visuales, Motores y Leyenda">
             <span>Capas</span>
@@ -471,41 +471,40 @@
           </div>
         </div>
 
-        <!-- ==================== TAB 4: BACKTESTING & HIPÓTESIS (P1 / P2 / P3) ==================== -->
+        <!-- ==================== TAB 4: EVIDENCIA HISTÓRICA & ASISTENTE DE ANÁLISIS ==================== -->
         <div class="hub-tab-pane" data-hub-pane="lab">
           <div class="panel-section">
-            <h3>🧪 Backtesting &amp; Hipótesis</h3>
+            <h3>🔬 Evidencia para tu Análisis</h3>
             <div>
-              <p class="lab-intro-note">
-                Simula variaciones de reglas sobre las 1.000 velas históricas de <b>BTC/USDT</b>, compara métricas institucionales y decide qué incorporar en <b>P1, P2 o P3</b>.
-              </p>
+              <div class="lab-purpose-banner">
+                <b>¿Para qué sirve esto?</b> Revisa las últimas <b>1.000 velas reales</b> de BTC y te dice qué suele pasar cuando el mercado está <b>igual que ahora</b>, qué gatillo está funcionando de verdad y qué trampas evitar hoy.
+              </div>
+
               <div class="lab-controls-row">
                 <select id="btSidebarTfSelect" class="orb-tz-select" style="flex:1;">
-                  <option value="15m" selected>15m (Sweet Spot)</option>
-                  <option value="5m">5m (Intradía)</option>
-                  <option value="1h">1H (Swing)</option>
-                  <option value="4h">4H (Macro)</option>
+                  <option value="15m" selected>Analizar en 15m (Intradía)</option>
+                  <option value="5m">Analizar en 5m (Scalping)</option>
+                  <option value="1h">Analizar en 1H (Estructura)</option>
+                  <option value="4h">Analizar en 4H (Macro)</option>
                 </select>
-                <button type="button" class="btn-lab-primary" id="btRunSuiteSidebarBtn">▶ Simular</button>
-                <button type="button" class="btn-mini-action" id="btOpenFullLabBtn" title="Abrir Laboratorio Completo y Constructor de Hipótesis">⤢ Lab</button>
+                <button type="button" class="btn-lab-primary" id="btRunSuiteSidebarBtn">↻ Actualizar</button>
+                <button type="button" class="btn-mini-action" id="btOpenFullLabBtn" title="Abrir Panel Completo con Casos Reales y Filtros">⤢ Detalle</button>
               </div>
 
-              <!-- Active Learned Rules Status (P1 / P2 / P3) -->
-              <div class="learned-rules-card" id="learnedRulesSidebarCard">
+              <!-- Live Analytical Briefing & Playbook Container (Auto-populated!) -->
+              <div id="btSidebarResultsList" class="bt-sidebar-results">
+                <div class="no-signals" style="padding:10px 0;">⏳ Analizando las últimas 1.000 velas reales de BTC/USDT...</div>
+              </div>
+
+              <!-- Active Filters Applied to Live Signals -->
+              <div class="learned-rules-card" id="learnedRulesSidebarCard" style="margin-top:10px;">
                 <div class="learned-card-header">
-                  <span>🧠 Reglas Aprendidas Activas</span>
-                  <button type="button" class="btn-link-reset" id="btResetLearnedSidebarBtn" title="Restaurar parámetros originales">Reset</button>
+                  <span>🛡️ Filtros Activos en tus Señales</span>
+                  <button type="button" class="btn-link-reset" id="btResetLearnedSidebarBtn" title="Quitar filtros adicionales y volver al modo estándar">Quitar filtros</button>
                 </div>
                 <div id="learnedRulesSlotsHtml" class="learned-slots-list">
-                  <div class="learned-slot empty"><b>P1:</b> Estándar (Sin override)</div>
-                  <div class="learned-slot empty"><b>P2:</b> Estándar (Sin override)</div>
-                  <div class="learned-slot empty"><b>P3:</b> Estándar (Sin override)</div>
+                  <div class="learned-slot empty">Sin filtros extra activos (usando configuración estándar).</div>
                 </div>
-              </div>
-
-              <!-- Compact Hypothesis Ranking List -->
-              <div id="btSidebarResultsList" class="bt-sidebar-results">
-                <div class="no-signals" style="padding:10px 0;">Presiona <b>▶ Simular</b> para evaluar las hipótesis del agente frente al Baseline actual.</div>
               </div>
             </div>
           </div>
@@ -632,7 +631,7 @@
       </button>
       <button type="button" class="mob-nav-btn" data-mob-view="lab">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v5.4L5.2 17a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 8.4V3"/></svg>
-        <span>Lab IA</span>
+        <span>Análisis</span>
       </button>
       <button type="button" class="mob-nav-btn" data-mob-view="layers">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>
@@ -904,95 +903,103 @@
     </div>
   </div>
 
-  <!-- Backtesting & Hypothesis Iteration Full Modal -->
+  <!-- Live Statistical Analysis & Historical Evidence Modal -->
   <div class="guide-overlay" id="labModalOverlay">
-    <div class="guide-modal" style="max-width: 980px; width: 95%;">
+    <div class="guide-modal" style="max-width: 1020px; width: 95%;">
       <div class="guide-header">
-        <h2>🧪 Laboratorio de Backtesting, Iteración de Hipótesis &amp; Aprendizaje (P1 / P2 / P3)</h2>
+        <div>
+          <h2 style="margin:0;">🔬 Centro de Evidencia Histórica para tu Análisis en Vivo</h2>
+          <div style="font-size:12px;color:var(--text-secondary);margin-top:3px;">
+            No son números hipotéticos al azar: es lo que <b>realmente hizo BTC/USDT en las últimas 1.000 velas</b> cuando estuvo en condiciones como la de hoy.
+          </div>
+        </div>
         <button class="guide-close" id="labModalClose">✕</button>
       </div>
       <div class="guide-body">
         <div class="lab-modal-toolbar">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <label style="font-size:12px;color:var(--text-secondary);font-weight:600;">Timeframe Histórico (1.000 velas):</label>
+            <label style="font-size:12px;color:var(--text-secondary);font-weight:600;">Temporalidad a diagnosticar:</label>
             <select id="btModalTfSelect" class="orb-tz-select" style="width:auto;">
-              <option value="15m" selected>15m (Recomendado)</option>
-              <option value="5m">5m</option>
-              <option value="1h">1H</option>
-              <option value="4h">4H</option>
+              <option value="15m" selected>15m (Intradía / Principal)</option>
+              <option value="5m">5m (Confirmación / Corto plazo)</option>
+              <option value="1h">1H ( Contexto Swing)</option>
+              <option value="4h">4H (Estructura Macro)</option>
             </select>
-            <button type="button" class="btn-lab-primary" id="btModalRunBtn">▶ Ejecutar Suite de Hipótesis</button>
-            <button type="button" class="btn-lab-gold" id="btAutoLearnBestBtn" title="Incorpora automáticamente la mejor hipótesis que supere al Baseline en su nivel P1, P2 o P3">🧠 Auto-Aprender Mejor Ganadora</button>
+            <button type="button" class="btn-lab-primary" id="btModalRunBtn">↻ Analizar Ahora</button>
+            <button type="button" class="btn-lab-gold" id="btAutoLearnBestBtn" title="Activa en tus señales en vivo el filtro que demostró evitar más pérdidas en las últimas 1.000 velas">🛡️ Activar Mejor Filtro Recomendado</button>
           </div>
-          <button type="button" class="btn-mini-action" id="btModalResetAllBtn">Restaurar Baseline</button>
+          <button type="button" class="btn-mini-action" id="btModalResetAllBtn">Quitar Filtros Extra</button>
         </div>
 
-        <!-- Custom Hypothesis Proposer Form -->
-        <details class="lab-custom-builder">
-          <summary>➕ Proponer Hipótesis Personalizada (Variar Filtros de Tendencia, Horarios, R:R o Confluencias)</summary>
+        <!-- Active Filters Banner -->
+        <div id="labModalLearnedBanner" class="lab-learned-banner"></div>
+
+        <!-- Main Analytical Sections: 1) Live Context Verdict, 2) POI & Session Playbook + Verifiable Chart Setups, 3) Plain-Language Filter Assistants -->
+        <div id="labModalResultsContainer" class="lab-results-table-wrap">
+          <div class="no-signals">⏳ Calculando diagnóstico estadístico sobre las últimas 1.000 velas...</div>
+        </div>
+
+        <!-- Optional Custom Rule Tester ("¿Qué pasa si solo opero cuando...?") -->
+        <details class="lab-custom-builder" style="margin-top:16px;">
+          <summary>🧪 ¿Quieres comprobar una idea tuya? ("¿Qué pasa si solo opero cuando...?")</summary>
+          <p style="font-size:11.5px;color:var(--text-secondary);margin:8px 0 4px;">
+            Pon a prueba tu propia regla sobre las últimas 1.000 velas antes de arriesgar dinero real. Si mejora el acierto, podrás activarla como filtro.
+          </p>
           <div class="lab-custom-grid">
             <div>
-              <label>Nombre de Hipótesis</label>
-              <input type="text" id="custHypName" placeholder="Ej. NY Killzone + Vol 53% + R:R 2.0" value="Mi Hipótesis Custom">
+              <label>Nombre de tu regla</label>
+              <input type="text" id="custHypName" placeholder="Ej. Solo NY Open con R:R 2.0" value="Mi Regla Personal">
             </div>
             <div>
-              <label>Categoría Destino</label>
+              <label>Dónde aplicarla si funciona</label>
               <select id="custHypTier">
-                <option value="P1">P1 — Filtro Macro / Tendencia / Volumen</option>
-                <option value="P2" selected>P2 — Gatillo / Horario / R:R / Zona P&amp;D</option>
-                <option value="P3">P3 — Confluencias / Patrones de Vela</option>
+                <option value="P1">Filtro de Tendencia / Volumen (P1)</option>
+                <option value="P2" selected>Filtro de Horario / Zona / R:R (P2)</option>
+                <option value="P3">Confirmación de Vela / Confluencia (P3)</option>
               </select>
             </div>
             <div>
-              <label>Filtro Tendencia (P1)</label>
+              <label>Exigencia de Tendencia</label>
               <select id="custHypTrend">
-                <option value="swing_macro">Swing + Macro Estándar</option>
-                <option value="strict_ema200_mtf">Estricto EMA200 + Swing</option>
-                <option value="relaxed_swing">Swing Ágil</option>
+                <option value="swing_macro">Normal (Swing + Macro)</option>
+                <option value="strict_ema200_mtf">Estricta (Solo a favor de EMA200)</option>
+                <option value="relaxed_swing">Ágil (Giros rápidos)</option>
               </select>
             </div>
             <div>
-              <label>Volumen Predominante Mín % (P1)</label>
+              <label>Dominio mínimo de Volumen (%)</label>
               <input type="number" id="custHypVol" step="0.5" min="50" max="65" value="52.5">
             </div>
             <div>
-              <label>Filtro Horario / Sesión (P2)</label>
+              <label>En qué horario operar</label>
               <select id="custHypSchedule">
-                <option value="all_sessions">24/7 Todas las Sesiones</option>
-                <option value="ny_london_prime" selected>Solo Londres &amp; NY Open</option>
-                <option value="killzones_only">Killzones ICT (Asia/LDN/NY)</option>
-                <option value="silver_bullet_ny">Silver Bullet Ventana</option>
+                <option value="all_sessions">Cualquier hora (24/7)</option>
+                <option value="ny_london_prime" selected>Solo Aperturas Londres y NY (11:30 CL)</option>
+                <option value="killzones_only">Todas las Killzones (Asia/LDN/NY)</option>
+                <option value="silver_bullet_ny">Solo Silver Bullet (12:00-13:00 CL)</option>
               </select>
             </div>
             <div>
-              <label>R:R Mínimo Exigido (P2)</label>
+              <label>Ganancia mínima vs Riesgo (R:R)</label>
               <input type="number" id="custHypRR" step="0.1" min="1.0" max="4.0" value="1.6">
             </div>
             <div>
-              <label>Score Confluencia Mín (P3)</label>
+              <label>Confluencias mínimas</label>
               <input type="number" id="custHypScore" step="1" min="1" max="7" value="3">
             </div>
             <div style="display:flex;flex-direction:column;justify-content:flex-end;gap:6px;">
               <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin:0;">
-                <input type="checkbox" id="custHypPD" checked> <span>Exigir Descuento/Premium</span>
+                <input type="checkbox" id="custHypPD" checked> <span>Solo en Descuento / Premium</span>
               </label>
               <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin:0;">
-                <input type="checkbox" id="custHypCandle"> <span>Exigir Vela Rechazo/Engulf</span>
+                <input type="checkbox" id="custHypCandle"> <span>Exigir Vela de Rechazo</span>
               </label>
             </div>
           </div>
           <div style="margin-top:10px;display:flex;justify-content:flex-end;">
-            <button type="button" class="btn-lab-primary" id="btRunCustomHypBtn">🧪 Testear Mi Hipótesis vs Baseline</button>
+            <button type="button" class="btn-lab-primary" id="btRunCustomHypBtn">🔍 Comprobar mi Regla en las últimas 1.000 velas</button>
           </div>
         </details>
-
-        <!-- Active P1 / P2 / P3 Learned Slots Overview -->
-        <div id="labModalLearnedBanner" class="lab-learned-banner"></div>
-
-        <!-- Comparative Metrics Table -->
-        <div id="labModalResultsContainer" class="lab-results-table-wrap">
-          <div class="no-signals">Presiona <b>▶ Ejecutar Suite de Hipótesis</b> para correr la simulación histórica comparada.</div>
-        </div>
       </div>
     </div>
   </div>

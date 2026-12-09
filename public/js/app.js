@@ -290,6 +290,7 @@
       renderNewsSentinelUI();
     }
     renderLearnedRulesUI();
+    executeBacktestSuite(currentTimeframe === '1m' || currentTimeframe === '1d' ? '15m' : currentTimeframe);
   }
 
   let _macroNewsItems = [];
@@ -1203,7 +1204,36 @@
       });
     }
 
-    markers = [...smcMarkers, ...orbMarkers].sort((a, b) => a.time - b.time);
+    // Optional: Highlighted historical trade from the Statistical Evidence Lab ("Ver en gráfico")
+    const labInspectMarkers = [];
+    if (_inspectedLabTrade && _inspectedLabTrade.timeframe === currentTimeframe) {
+      const it = _inspectedLabTrade;
+      const isWin = it.result === 'win';
+      labInspectMarkers.push({
+        time: it.entryTime,
+        position: it.type === 'long' ? 'belowBar' : 'aboveBar',
+        color: '#ffd700',
+        shape: it.type === 'long' ? 'arrowUp' : 'arrowDown',
+        text: `🔬 CASO ${it.type.toUpperCase()} (${it.triggerLabel.split(' ')[0]})`
+      });
+      if (it.exitTime && it.exitTime > it.entryTime) {
+        labInspectMarkers.push({
+          time: it.exitTime,
+          position: it.type === 'long' ? 'aboveBar' : 'belowBar',
+          color: isWin ? '#00e676' : '#ff5252',
+          shape: 'circle',
+          text: `${isWin ? '✅ TP' : '❌ SL'} (${it.rMultiple >= 0 ? '+' : ''}${it.rMultiple}R)`
+        });
+        const eLine = drawBoundedLine(it.entryTime, it.exitTime, it.entry, '#ffd700', 2, 0, '🔬 Entrada Caso', false);
+        const tpLine = drawBoundedLine(it.entryTime, it.exitTime, it.tp, '#00e676', 2, 2, '🔬 TP Caso', false);
+        const slLine = drawBoundedLine(it.entryTime, it.exitTime, it.sl, '#ff5252', 2, 2, '🔬 SL Caso', false);
+        if (eLine) drawnObjects.obs.push(eLine);
+        if (tpLine) drawnObjects.obs.push(tpLine);
+        if (slLine) drawnObjects.obs.push(slLine);
+      }
+    }
+
+    markers = [...smcMarkers, ...orbMarkers, ...labInspectMarkers].sort((a, b) => a.time - b.time);
     candleSeries.setMarkers(markers.length > 0 ? markers : []);
   }
 
@@ -1594,9 +1624,17 @@
         document.querySelectorAll('.timeframe-selector button').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         currentTimeframe = btn.dataset.tf;
+        _inspectedLabTrade = null;
         clearDrawnObjects();
         candleSeries.setMarkers([]);
         displayTimeframe(currentTimeframe);
+        if (['5m', '15m', '1h', '4h'].includes(currentTimeframe)) {
+          const sbSel = document.getElementById('btSidebarTfSelect');
+          const mdSel = document.getElementById('btModalTfSelect');
+          if (sbSel) sbSel.value = currentTimeframe;
+          if (mdSel) mdSel.value = currentTimeframe;
+          executeBacktestSuite(currentTimeframe);
+        }
       });
     });
 
@@ -2868,6 +2906,7 @@
   // =========================================================================
   let _lastBacktestReport = null;
   let _customHypothesesList = [];
+  let _inspectedLabTrade = null;
 
   function renderNewsSentinelUI() {
     if (typeof NewsSentinel === 'undefined') return;
@@ -2950,29 +2989,42 @@
     const sidebarSlots = document.getElementById('learnedRulesSlotsHtml');
     const modalBanner = document.getElementById('labModalLearnedBanner');
 
-    const renderSlotLine = (tierKey, label) => {
+    const tierNames = {
+      p1: 'Tendencia / Volumen',
+      p2: 'Horario / Zona / R:R',
+      p3: 'Confirmación / Vela'
+    };
+
+    const activeKeys = ['p1', 'p2', 'p3'].filter(k => profile[k]);
+
+    if (activeKeys.length === 0) {
+      const emptyMsg = `<div class="learned-slot empty">Usando configuración estándar (ningún filtro extra bloqueando señales).</div>`;
+      if (sidebarSlots) sidebarSlots.innerHTML = emptyMsg;
+      if (modalBanner) modalBanner.innerHTML = '';
+      return;
+    }
+
+    const html = activeKeys.map(tierKey => {
       const item = profile[tierKey];
-      if (!item) {
-        return `<div class="learned-slot empty"><b>${label}:</b> Base estándar (sin modificación aprendida)</div>`;
-      }
-      const pfTxt = item.metrics ? `PF ${item.metrics.profitFactor} · Exp ${item.metrics.expectancyR}R` : 'Activa';
+      const tierUpper = tierKey.toUpperCase();
+      const wrTxt = item.metrics ? `${item.metrics.winRate}% acierto histórico` : 'Activo';
       return `
         <div class="learned-slot active-${tierKey}">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-            <span><b>${label}:</b> ${item.summary}</span>
-            <button type="button" class="btn-slot-clear" onclick="window.clearLearnedRuleTier('${label}')" title="Quitar regla de ${label}">✕</button>
+            <span><b>🛡️ ${tierNames[tierKey]}:</b> ${item.summary}</span>
+            <button type="button" class="btn-slot-clear" onclick="window.clearLearnedRuleTier('${tierUpper}')" title="Desactivar este filtro">✕ Quitar</button>
           </div>
-          <div style="font-size:10px;color:var(--text-muted);margin-top:2px;">Fuente: ${item.name} (${pfTxt})</div>
+          <div style="font-size:10px;color:var(--text-muted);margin-top:2px;">Filtro activo: ${item.name} (${wrTxt})</div>
         </div>
       `;
-    };
+    }).join('');
 
-    const html = renderSlotLine('p1', 'P1') + renderSlotLine('p2', 'P2') + renderSlotLine('p3', 'P3');
     if (sidebarSlots) sidebarSlots.innerHTML = html;
     if (modalBanner) {
       modalBanner.innerHTML = `
-        <div class="learned-modal-grid">
-          ${html}
+        <div class="lab-active-filters-box">
+          <div style="font-size:11.5px;font-weight:700;color:#00e676;margin-bottom:6px;">🛡️ Filtros Estadísticos Aplicados Actualmente a tus Señales en Vivo:</div>
+          <div class="learned-modal-grid">${html}</div>
         </div>
       `;
     }
@@ -2984,10 +3036,13 @@
     const sidebarContainer = document.getElementById('btSidebarResultsList');
     const modalContainer = document.getElementById('labModalResultsContainer');
 
-    if (sidebarContainer) sidebarContainer.innerHTML = `<div class="no-signals">⏳ Simulando hipótesis sobre 1.000 velas de ${targetTf}...</div>`;
-    if (modalContainer) modalContainer.innerHTML = `<div class="no-signals">⏳ Ejecutando walk-forward backtesting vela a vela en ${targetTf}...</div>`;
+    if (sidebarContainer && !_lastBacktestReport) {
+      sidebarContainer.innerHTML = `<div class="no-signals">⏳ Analizando las últimas 1.000 velas reales de ${targetTf}...</div>`;
+    }
+    if (modalContainer && !_lastBacktestReport) {
+      modalContainer.innerHTML = `<div class="no-signals">⏳ Extrayendo evidencia histórica en ${targetTf}...</div>`;
+    }
 
-    // Ensure historical candles are loaded for the chosen timeframe
     let candles = candleData[targetTf];
     if (!candles || candles.length < 150) {
       try {
@@ -3007,8 +3062,7 @@
       }
     }
 
-    // Yield one frame so loading state paints smoothly
-    await new Promise(r => setTimeout(r, 40));
+    await new Promise(r => setTimeout(r, 20));
 
     const report = BacktestLab.runSuite(candles, {
       timeframe: targetTf,
@@ -3019,103 +3073,374 @@
     renderBacktestResults(report);
   }
 
+  window.inspectLabTradeOnChart = function (tradeIdx) {
+    if (!_lastBacktestReport || !_lastBacktestReport.liveEvidence) return;
+    const recent = _lastBacktestReport.liveEvidence.analogues.recentTrades || [];
+    const t = recent[tradeIdx];
+    if (!t) return;
+
+    const targetTf = _lastBacktestReport.timeframe || '15m';
+    _inspectedLabTrade = { ...t, timeframe: targetTf };
+
+    // Close modal & mobile hub if open so user sees the chart immediately
+    const labModalOverlay = document.getElementById('labModalOverlay');
+    if (labModalOverlay) labModalOverlay.classList.remove('visible');
+    const appContainerEl = document.getElementById('appContainer');
+    if (appContainerEl && appContainerEl.classList.contains('mobile-hub-open')) {
+      appContainerEl.classList.remove('mobile-hub-open');
+    }
+
+    // Switch timeframe if needed
+    if (currentTimeframe !== targetTf) {
+      currentTimeframe = targetTf;
+      document.querySelectorAll('.timeframe-selector button').forEach(b => {
+        b.classList.toggle('active', b.dataset.tf === targetTf);
+      });
+      displayTimeframe(targetTf);
+    } else {
+      runAnalysis(currentTimeframe);
+    }
+
+    // Scroll chart timeScale smoothly around the inspected historical setup
+    const candles = candleData[targetTf] || [];
+    const barIdx = candles.findIndex(c => c.time >= t.entryTime);
+    if (barIdx !== -1 && chart) {
+      const exitIdx = t.exitTime ? candles.findIndex(c => c.time >= t.exitTime) : barIdx + 12;
+      const center = Math.round((barIdx + (exitIdx > barIdx ? exitIdx : barIdx + 10)) / 2);
+      chart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, center - 45),
+        to: Math.min(candles.length + 5, center + 45)
+      });
+    }
+  };
+
   function renderBacktestResults(report) {
     const sidebarContainer = document.getElementById('btSidebarResultsList');
     const modalContainer = document.getElementById('labModalResultsContainer');
     if (!report || !report.results) return;
 
-    // 1. Sidebar compact cards
-    if (sidebarContainer) {
-      sidebarContainer.innerHTML = report.results.map(r => {
-        const m = r.metrics;
-        const isBase = r.hypothesisId === 'baseline';
-        const isRec = r.learning.verdict === 'recommended';
-        const tier = r.learning.recommendedTier || 'P2';
-        const badgeHtml = isBase
-          ? '<span class="bt-verdict-badge base">BASELINE</span>'
-          : isRec
-          ? `<span class="bt-verdict-badge win">✓ RECOMENDADA (${tier})</span>`
-          : '<span class="bt-verdict-badge rej">DESCARTADA</span>';
+    const ev = report.liveEvidence;
+    const profile = BacktestLab.getLearnedProfile();
+    const isHypActive = (hypId) =>
+      (profile.p1 && profile.p1.hypothesisId === hypId) ||
+      (profile.p2 && profile.p2.hypothesisId === hypId) ||
+      (profile.p3 && profile.p3.hypothesisId === hypId);
 
+    if (!ev) {
+      const noDataHtml = `<div class="no-signals">No hay suficientes velas cerradas en ${report.timeframe} para generar evidencia estadística.</div>`;
+      if (sidebarContainer) sidebarContainer.innerHTML = noDataHtml;
+      if (modalContainer) modalContainer.innerHTML = noDataHtml;
+      return;
+    }
+
+    const postureClass =
+      ev.verdict.posture === 'FAVORABLE_LONG' ? 'posture-long' :
+      ev.verdict.posture === 'FAVORABLE_SHORT' ? 'posture-short' :
+      ev.verdict.posture === 'CAUTION' ? 'posture-caution' : 'posture-wait';
+
+    const anMet = ev.analogues.metrics;
+
+    // =========================================================================
+    // 1. SIDEBAR VIEW: Clear, Actionable Live Analytical Assistant
+    // =========================================================================
+    if (sidebarContainer) {
+      const triggersHtml = ev.triggerBreakdown.map(tr => {
+        const barColor = tr.trades < 2 ? '#484f58' : tr.winRate >= 55 ? '#00e676' : tr.winRate >= 45 ? '#ffd700' : '#ff7b72';
+        const badgeTxt = tr.trades < 2 ? 'Pocas muestras' : `${tr.winRate}% (${tr.wins}/${tr.trades})`;
         return `
-          <div class="bt-hyp-card ${isRec ? 'recommended' : isBase ? 'baseline' : ''}">
-            <div class="bt-hyp-top">
-              <span class="bt-hyp-title">${r.name}</span>
-              ${badgeHtml}
+          <div class="lab-stat-bar-row">
+            <div class="lab-stat-bar-top">
+              <span>${tr.label}</span>
+              <b style="color:${barColor};">${badgeTxt}</b>
             </div>
-            <div class="bt-metrics-mini">
-              <div><span>PF</span><b style="color:${m.profitFactor >= 1.3 ? '#00e676' : m.profitFactor >= 1.0 ? '#ffd700' : '#ff7b72'}">${m.profitFactor}</b></div>
-              <div><span>Expectancy</span><b style="color:${m.expectancyR > 0 ? '#00e676' : '#ff7b72'}">${m.expectancyR}R</b></div>
-              <div><span>Max DD</span><b style="color:#ff7b72">$${m.maxDrawdownUsd}</b></div>
-              <div><span>WR / N</span><b>${m.winRate}% (${m.totalTrades})</b></div>
+            <div class="lab-stat-bar-track">
+              <div class="lab-stat-bar-fill" style="width:${Math.max(6, Math.min(100, tr.winRate))}%;background:${barColor};"></div>
             </div>
-            <div class="bt-hyp-diag">${r.learning.diagnosis}</div>
-            ${!isBase && m.totalTrades >= 2 ? `
-              <div class="bt-apply-actions">
-                <button type="button" class="btn-apply-tier ${tier === 'P1' ? 'primary' : ''}" onclick="window.applyHypothesisToTier('${r.hypothesisId}', 'P1')">Aplicar P1</button>
-                <button type="button" class="btn-apply-tier ${tier === 'P2' ? 'primary' : ''}" onclick="window.applyHypothesisToTier('${r.hypothesisId}', 'P2')">Aplicar P2</button>
-                <button type="button" class="btn-apply-tier ${tier === 'P3' ? 'primary' : ''}" onclick="window.applyHypothesisToTier('${r.hypothesisId}', 'P3')">Aplicar P3</button>
-              </div>
-            ` : ''}
           </div>
         `;
       }).join('');
+
+      const recentCasesMini = (ev.analogues.recentTrades || []).slice(0, 4).map((t, idx) => {
+        const isWin = t.result === 'win';
+        return `
+          <div class="lab-case-mini-row">
+            <div>
+              <span class="lab-case-dir ${t.type}">${t.type === 'long' ? '↑ LONG' : '↓ SHORT'}</span>
+              <span style="font-size:10.5px;color:var(--text-secondary);">${t.triggerLabel.split(' (')[0]}</span>
+              <div style="font-size:9.5px;color:var(--text-muted);">${t.entryTimeCL} CL · $${fp(t.entry)}</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;font-weight:700;color:${isWin ? '#00e676' : '#ff7b72'};">
+                ${isWin ? '✅' : '❌'} ${t.rMultiple >= 0 ? '+' : ''}${t.rMultiple}R
+              </span>
+              <button type="button" class="btn-jump-chart" onclick="window.inspectLabTradeOnChart(${idx})" title="Saltar a esta vela en el gráfico">📍 Ver</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      const bestRec = report.bestHypothesis;
+      const bestRecCardHtml = bestRec ? `
+        <div class="lab-recommended-filter-card">
+          <div style="font-size:10.5px;font-weight:800;color:#ffd700;margin-bottom:3px;">💡 SUGERENCIA PARA FILTRAR TUS SEÑALES HOY</div>
+          <div style="font-size:11.5px;font-weight:700;color:var(--text-primary);">${bestRec.name}</div>
+          <div style="font-size:10.5px;color:var(--text-secondary);margin:3px 0 7px;line-height:1.35;">${bestRec.learning.diagnosis}</div>
+          ${isHypActive(bestRec.hypothesisId)
+            ? `<div style="font-size:10.5px;color:#00e676;font-weight:700;">✓ Este filtro ya está activo protegiendo tus señales</div>`
+            : `<button type="button" class="btn-lab-gold" style="width:100%;" onclick="window.applyHypothesisToTier('${bestRec.hypothesisId}', '${bestRec.learning.recommendedTier}')">🛡️ Aplicar este Filtro a mis Señales</button>`
+          }
+        </div>
+      ` : '';
+
+      sidebarContainer.innerHTML = `
+        <!-- Verdict Card for RIGHT NOW -->
+        <div class="lab-verdict-card ${postureClass}">
+          <div class="lab-verdict-kicker">
+            <span>ESTADO ACTUAL EN ${report.timeframe.toUpperCase()}</span>
+            <span>Últimas ${ev.periodSummary.totalBars} velas (~${ev.periodSummary.spanDays}d)</span>
+          </div>
+          <div class="lab-verdict-headline">${ev.verdict.headline}</div>
+          <div class="lab-fingerprint-chips">
+            <span class="lab-fp-chip">Tendencia: <b>${ev.fingerprint.trendTxt}</b></span>
+            <span class="lab-fp-chip">Zona: <b>${ev.fingerprint.pdTxt.split(' ')[0]}</b></span>
+            <span class="lab-fp-chip">Vol: <b>${ev.fingerprint.volTxt}</b></span>
+          </div>
+          <p class="lab-verdict-summary">${ev.verdict.summary}</p>
+          <ul class="lab-action-list">
+            ${ev.verdict.actionBullets.map(b => `<li>${b}</li>`).join('')}
+          </ul>
+        </div>
+
+        <!-- Which SMC Trigger is ACTUALLY working right now -->
+        <div class="lab-playbook-card">
+          <div class="lab-card-subtitle">🎯 ¿Qué gatillo está acertando más en ${report.timeframe}?</div>
+          ${triggersHtml}
+        </div>
+
+        <!-- Verifiable Past Setups on Chart -->
+        ${recentCasesMini ? `
+          <div class="lab-playbook-card">
+            <div class="lab-card-subtitle">🔎 Casos Reales Recientes (Compruébalos en el Gráfico)</div>
+            <div class="lab-cases-mini-list">${recentCasesMini}</div>
+          </div>
+        ` : ''}
+
+        ${bestRecCardHtml}
+      `;
     }
 
-    // 2. Full Modal Comparative Table
+    // =========================================================================
+    // 2. FULL MODAL VIEW: Complete Statistical Playbook + Chart Jumps + Plain Filters
+    // =========================================================================
     if (modalContainer) {
-      const rowsHtml = report.results.map(r => {
-        const m = r.metrics;
-        const isBase = r.hypothesisId === 'baseline';
-        const isRec = r.learning.verdict === 'recommended';
-        const recTier = r.learning.recommendedTier || 'P2';
+      const triggerRowsHtml = ev.triggerBreakdown.map(tr => {
+        const col = tr.trades < 2 ? 'var(--text-muted)' : tr.winRate >= 55 ? '#00e676' : tr.winRate >= 45 ? '#ffd700' : '#ff7b72';
+        const advice = tr.trades < 2
+          ? 'Pocas apariciones recientes'
+          : tr.avgR >= 0.25
+          ? '🟢 Confiable — Priorizar en tu análisis'
+          : tr.avgR > 0
+          ? '🟡 Rentable con confirmación'
+          : '🔴 Falla frecuente — Exigir más confluencia';
         return `
-          <tr class="${isRec ? 'row-recommended' : isBase ? 'row-baseline' : ''}">
+          <tr>
+            <td><b>${tr.label}</b></td>
+            <td class="mono-cell">${tr.trades} (${tr.wins}G / ${tr.losses}P)</td>
+            <td class="mono-cell" style="color:${col};font-weight:700;">${tr.trades > 0 ? tr.winRate + '%' : '--'}</td>
+            <td class="mono-cell" style="color:${tr.avgR > 0 ? '#00e676' : tr.trades > 0 ? '#ff7b72' : 'var(--text-muted)'};">${tr.trades > 0 ? (tr.avgR >= 0 ? '+' : '') + tr.avgR + 'R' : '--'}</td>
+            <td style="font-size:11px;color:var(--text-secondary);">${advice}</td>
+          </tr>
+        `;
+      }).join('');
+
+      const sessionRowsHtml = ev.sessionBreakdown.map(sb => {
+        const col = sb.trades < 2 ? 'var(--text-muted)' : sb.winRate >= 55 ? '#00e676' : sb.winRate >= 45 ? '#ffd700' : '#ff7b72';
+        return `
+          <tr style="${sb.isCurrent ? 'background:rgba(255,215,0,0.07);' : ''}">
             <td>
-              <div style="font-weight:700;color:var(--text-primary);font-size:12.5px;">${r.name}</div>
-              <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">${r.rationale || ''}</div>
-              <div style="font-size:10.5px;color:${isRec ? '#00e676' : 'var(--text-muted)'};margin-top:3px;">${r.learning.diagnosis}</div>
+              <b>${sb.label}</b>
+              ${sb.isCurrent ? '<span class="bt-verdict-badge win" style="margin-left:6px;">HORARIO ACTUAL</span>' : ''}
             </td>
-            <td class="mono-cell">${m.totalTrades} <span style="color:var(--text-muted);font-size:10px;">(${m.winRate}%)</span></td>
-            <td class="mono-cell" style="color:${m.profitFactor >= 1.3 ? '#00e676' : m.profitFactor >= 1.0 ? '#ffd700' : '#ff7b72'};font-weight:700;">${m.profitFactor}</td>
-            <td class="mono-cell" style="color:${m.expectancyR > 0 ? '#00e676' : '#ff7b72'};font-weight:700;">${m.expectancyR}R <span style="font-size:10px;color:var(--text-muted);">($${m.expectancyUsd})</span></td>
-            <td class="mono-cell" style="color:#ff7b72;">$${m.maxDrawdownUsd} <span style="font-size:10px;">(${m.maxDrawdownPct}%)</span></td>
-            <td class="mono-cell" style="color:${m.netPnl >= 0 ? '#00e676' : '#ff7b72'};font-weight:700;">${m.netPnl >= 0 ? '+' : ''}$${m.netPnl}</td>
+            <td class="mono-cell">${sb.trades} casos</td>
+            <td class="mono-cell" style="color:${col};font-weight:700;">${sb.trades > 0 ? sb.winRate + '%' : '--'}</td>
+            <td class="mono-cell" style="color:${sb.avgR > 0 ? '#00e676' : sb.trades > 0 ? '#ff7b72' : 'var(--text-muted)'};">${sb.trades > 0 ? (sb.avgR >= 0 ? '+' : '') + sb.avgR + 'R' : '--'}</td>
+          </tr>
+        `;
+      }).join('');
+
+      const recentFullHtml = (ev.analogues.recentTrades || []).map((t, idx) => {
+        const isWin = t.result === 'win';
+        return `
+          <tr>
+            <td class="mono-cell" style="font-size:11px;">${t.entryTimeCL} CL</td>
+            <td><span class="lab-case-dir ${t.type}">${t.type === 'long' ? '↑ LONG' : '↓ SHORT'}</span></td>
+            <td>${t.triggerLabel}</td>
+            <td style="font-size:11px;color:var(--text-secondary);">${t.sessionLabel.split(' (')[0]}</td>
+            <td class="mono-cell">$${fp(t.entry)}</td>
+            <td class="mono-cell" style="font-weight:700;color:${isWin ? '#00e676' : '#ff7b72'};">
+              ${isWin ? '✅ Ganó' : '❌ Perdió'} (${t.rMultiple >= 0 ? '+' : ''}${t.rMultiple}R)
+            </td>
             <td>
-              ${isBase ? '<span class="bt-verdict-badge base">CONTROL</span>' : `
-                <div style="display:flex;flex-direction:column;gap:4px;">
-                  <span class="bt-verdict-badge ${isRec ? 'win' : 'rej'}">${isRec ? `Sugerido: ${recTier}` : 'Bajo Edge'}</span>
-                  <div style="display:flex;gap:3px;">
-                    <button type="button" class="btn-apply-tier ${recTier === 'P1' ? 'primary' : ''}" onclick="window.applyHypothesisToTier('${r.hypothesisId}', 'P1')">P1</button>
-                    <button type="button" class="btn-apply-tier ${recTier === 'P2' ? 'primary' : ''}" onclick="window.applyHypothesisToTier('${r.hypothesisId}', 'P2')">P2</button>
-                    <button type="button" class="btn-apply-tier ${recTier === 'P3' ? 'primary' : ''}" onclick="window.applyHypothesisToTier('${r.hypothesisId}', 'P3')">P3</button>
-                  </div>
-                </div>
-              `}
+              <button type="button" class="btn-jump-chart" onclick="window.inspectLabTradeOnChart(${idx})">📍 Ver en gráfico</button>
             </td>
           </tr>
         `;
       }).join('');
 
+      const filterCardsHtml = report.results.filter(r => r.hypothesisId !== 'baseline').map(r => {
+        const m = r.metrics;
+        const isRec = r.learning.verdict === 'recommended';
+        const recTier = r.learning.recommendedTier || 'P2';
+        const activeNow = isHypActive(r.hypothesisId);
+        const baseWR = report.baselineMetrics ? report.baselineMetrics.winRate : 0;
+
+        return `
+          <div class="lab-filter-option-card ${isRec ? 'is-winner' : ''} ${activeNow ? 'is-active' : ''}">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+              <div>
+                <div style="font-weight:700;font-size:13px;color:var(--text-primary);">${r.name}</div>
+                <div style="font-size:11.5px;color:var(--text-secondary);margin-top:3px;">${r.plainWhatItDoes || r.rationale}</div>
+              </div>
+              <span class="bt-verdict-badge ${activeNow ? 'win' : isRec ? 'win' : 'rej'}">
+                ${activeNow ? '🛡️ ACTIVO EN TUS SEÑALES' : isRec ? '✓ MEJORA TU ANÁLISIS' : 'NO MEJORA AHORA'}
+              </span>
+            </div>
+
+            <div class="lab-filter-metrics-strip">
+              <div><span>Tasa de Acierto</span><b style="color:${m.winRate >= baseWR ? '#00e676' : '#ffd700'};">${m.winRate}%</b> <small>(antes ${baseWR}%)</small></div>
+              <div><span>Ganadas / Perdidas</span><b>${m.wins}G / ${m.losses}P</b> <small>(${m.totalTrades} señales)</small></div>
+              <div><span>Resultado Promedio</span><b style="color:${m.expectancyR > 0 ? '#00e676' : '#ff7b72'};">${m.expectancyR >= 0 ? '+' : ''}${m.expectancyR}R</b> <small>por trade</small></div>
+              <div><span>Impacto Real</span><b style="color:${isRec ? '#00e676' : 'var(--text-muted)'};">${r.learning.plainImpact}</b></div>
+            </div>
+
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;">
+              <span style="font-size:11.5px;color:${isRec ? '#00e676' : 'var(--text-muted)'};">${r.learning.diagnosis}</span>
+              ${activeNow
+                ? `<button type="button" class="btn-mini-action" onclick="window.clearLearnedRuleTier('${recTier}')">Desactivar filtro</button>`
+                : m.totalTrades >= 2
+                ? `<button type="button" class="${isRec ? 'btn-lab-primary' : 'btn-mini-action'}" onclick="window.applyHypothesisToTier('${r.hypothesisId}', '${recTier}')">
+                    ${isRec ? '🛡️ Activar este filtro en mis señales' : 'Probar filtro de todos modos'}
+                  </button>`
+                : ''
+              }
+            </div>
+          </div>
+        `;
+      }).join('');
+
       modalContainer.innerHTML = `
-        <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:8px;">
-          Simulación completada en <b>${report.timeframe}</b> (${report.testedCandles} velas cerradas · Capital base $20 x20 lev · Comisiones Taker 0.04% incluidas).
+        <!-- STEP 1: LIVE CONTEXT DIAGNOSIS -->
+        <div class="lab-verdict-card ${postureClass}" style="margin-bottom:16px;">
+          <div class="lab-verdict-kicker">
+            <span>1. DIAGNÓSTICO DE TU ESCENARIO ACTUAL (${report.timeframe.toUpperCase()})</span>
+            <span>Período analizado: ${ev.periodSummary.fromCL} CL ➔ ${ev.periodSummary.toCL} CL (${ev.periodSummary.totalBars} velas reales)</span>
+          </div>
+          <div class="lab-verdict-headline" style="font-size:16px;">${ev.verdict.headline}</div>
+          <div class="lab-fingerprint-chips" style="margin:8px 0;">
+            <span class="lab-fp-chip">Estructura: <b>${ev.fingerprint.trendTxt} (${ev.fingerprint.emaTxt})</b></span>
+            <span class="lab-fp-chip">Zona Precio: <b>${ev.fingerprint.pdTxt}</b></span>
+            <span class="lab-fp-chip">Flujo Volumen: <b>${ev.fingerprint.volTxt}</b></span>
+            <span class="lab-fp-chip">Sesión Actual: <b>${ev.fingerprint.sessionLabel}</b></span>
+          </div>
+          <p class="lab-verdict-summary" style="font-size:12.5px;">${ev.verdict.summary}</p>
+
+          <div class="lab-kpi-strip">
+            <div class="lab-kpi-box">
+              <span class="lab-kpi-label">Acierto en Escenarios Similares</span>
+              <span class="lab-kpi-val" style="color:${anMet.winRate >= 52 ? '#00e676' : '#ffd700'};">${anMet.winRate}% (${anMet.wins}G / ${anMet.losses}P)</span>
+            </div>
+            <div class="lab-kpi-box">
+              <span class="lab-kpi-label">Efectividad LONG Reciente</span>
+              <span class="lab-kpi-val">${ev.directionStats.long.winRate}% (${ev.directionStats.long.trades} setups)</span>
+            </div>
+            <div class="lab-kpi-box">
+              <span class="lab-kpi-label">Efectividad SHORT Reciente</span>
+              <span class="lab-kpi-val">${ev.directionStats.short.winRate}% (${ev.directionStats.short.trades} setups)</span>
+            </div>
+            <div class="lab-kpi-box">
+              <span class="lab-kpi-label">Expansión Típica (12 velas)</span>
+              <span class="lab-kpi-val" style="color:#58a6ff;">±${ev.analogues.meanExcursionPct}% (↑${ev.analogues.bullFollowPct}% / ↓${ev.analogues.bearFollowPct}%)</span>
+            </div>
+          </div>
+
+          <div style="background:rgba(0,0,0,0.25);padding:10px 12px;border-radius:6px;margin-top:10px;">
+            <div style="font-size:11.5px;font-weight:700;color:#fff;margin-bottom:4px;">📋 Qué te recomienda hacer la estadística ahora mismo:</div>
+            <ul class="lab-action-list" style="margin:0;">
+              ${ev.verdict.actionBullets.map(b => `<li>${b}</li>`).join('')}
+            </ul>
+          </div>
         </div>
-        <div style="overflow-x:auto;">
-          <table class="bt-comp-table">
-            <thead>
-              <tr>
-                <th>Hipótesis &amp; Diagnóstico de Aprendizaje</th>
-                <th>Trades (WR)</th>
-                <th>Profit Factor</th>
-                <th>Expectancy</th>
-                <th>Max Drawdown</th>
-                <th>Net PnL</th>
-                <th>Incorporar en</th>
-              </tr>
-            </thead>
-            <tbody>${rowsHtml}</tbody>
-          </table>
+
+        <!-- STEP 2: PLAYBOOK BY TRIGGER & SESSION -->
+        <div class="lab-two-col-grid">
+          <div class="lab-section-panel">
+            <h4 class="lab-panel-heading">2A. ¿Qué Gatillo SMC está pagando de verdad en ${report.timeframe}?</h4>
+            <div style="overflow-x:auto;">
+              <table class="bt-comp-table">
+                <thead>
+                  <tr>
+                    <th>Gatillo / Zona</th>
+                    <th>Casos</th>
+                    <th>Acierto</th>
+                    <th>Promedio</th>
+                    <th>Lectura para tu Análisis</th>
+                  </tr>
+                </thead>
+                <tbody>${triggerRowsHtml}</tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="lab-section-panel">
+            <h4 class="lab-panel-heading">2B. ¿En qué Horario (Chile) se gana y en cuál se pierde?</h4>
+            <div style="overflow-x:auto;">
+              <table class="bt-comp-table">
+                <thead>
+                  <tr>
+                    <th>Sesión (Hora Chile)</th>
+                    <th>Muestras</th>
+                    <th>Acierto</th>
+                    <th>Promedio</th>
+                  </tr>
+                </thead>
+                <tbody>${sessionRowsHtml}</tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- STEP 3: VERIFIABLE REAL PAST SETUPS ON THE CHART -->
+        ${recentFullHtml ? `
+          <div class="lab-section-panel" style="margin-top:14px;">
+            <h4 class="lab-panel-heading">3. Casos Reales Ocurridos en Condiciones Similares (Haz clic en "Ver en gráfico" para inspeccionar las velas)</h4>
+            <div style="overflow-x:auto;">
+              <table class="bt-comp-table">
+                <thead>
+                  <tr>
+                    <th>Fecha / Hora Chile</th>
+                    <th>Dirección</th>
+                    <th>Gatillo Detectado</th>
+                    <th>Sesión</th>
+                    <th>Precio BTC</th>
+                    <th>Resultado Real</th>
+                    <th>Comprobar</th>
+                  </tr>
+                </thead>
+                <tbody>${recentFullHtml}</tbody>
+              </table>
+            </div>
+          </div>
+        ` : ''}
+
+        <!-- STEP 4: PRACTICAL FILTERS TO CLEAN LIVE SIGNALS -->
+        <div class="lab-section-panel" style="margin-top:14px;">
+          <h4 class="lab-panel-heading">4. Filtros Inteligentes para Limpiar tus Señales en Vivo (Comparados contra el Modo Estándar)</h4>
+          <p style="font-size:11.5px;color:var(--text-secondary);margin:0 0 10px;">
+            Si ves que un filtro evitó pérdidas reales en las últimas 1.000 velas, actívalo con 1 clic para que la plataforma descarte automáticamente las señales débiles por ti.
+          </p>
+          <div class="lab-filters-stack">
+            ${filterCardsHtml}
+          </div>
         </div>
       `;
     }
@@ -3128,6 +3453,7 @@
 
     BacktestLab.incorporateHypothesis(found, tier);
     renderLearnedRulesUI();
+    if (_lastBacktestReport) renderBacktestResults(_lastBacktestReport);
     runAnalysis(currentTimeframe);
     playSignalSound('medium');
 
@@ -3145,6 +3471,7 @@
     if (typeof BacktestLab === 'undefined') return;
     BacktestLab.clearLearnedTier(tier);
     renderLearnedRulesUI();
+    if (_lastBacktestReport) renderBacktestResults(_lastBacktestReport);
     runAnalysis(currentTimeframe);
     try {
       await fetch('/api/backtest', {
@@ -3219,6 +3546,22 @@
       labModalClose.addEventListener('click', () => labModalOverlay.classList.remove('visible'));
       labModalOverlay.addEventListener('click', (e) => {
         if (e.target === e.currentTarget) labModalOverlay.classList.remove('visible');
+      });
+    }
+
+    if (btSidebarTfSelect) {
+      btSidebarTfSelect.addEventListener('change', () => {
+        const tf = btSidebarTfSelect.value || '15m';
+        if (btModalTfSelect) btModalTfSelect.value = tf;
+        executeBacktestSuite(tf);
+      });
+    }
+
+    if (btModalTfSelect) {
+      btModalTfSelect.addEventListener('change', () => {
+        const tf = btModalTfSelect.value || '15m';
+        if (btSidebarTfSelect) btSidebarTfSelect.value = tf;
+        executeBacktestSuite(tf);
       });
     }
 

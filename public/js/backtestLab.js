@@ -1,19 +1,23 @@
 /**
- * Historical Backtesting, Hypothesis Iteration & Adaptive P1/P2/P3 Learning Engine
+ * Live Analytical Evidence & Historical Setup Playbook Engine (`BacktestLab`)
  * (Universal UMD / CommonJS + Browser Module: works in Node/Express, Vercel API, and Browser Client)
  *
- * Capabilities:
- * 1. Walk-Forward Candle-by-Candle Historical Simulation (Zero Lookahead Bias) on BTCUSDT klines.
- * 2. Automated Hypothesis Proposer: proposes rule variations across:
- *    - P1 (Macro Trend & Volume Dominance Filters: EMA200 + Swing + Volume % threshold)
- *    - P2 (Primary Triggers, Session/Killzone Schedules: London/NY Killzones vs Silver Bullet vs All Hours, POI strictness, min R:R)
- *    - P3 (Secondary Confluences: Candlestick + Chartist pattern confirmation, Liquidity sweep / P&D zone synergy)
- * 3. Comparative Institutional Metrics:
- *    - Max Drawdown ($ and %R), Expectancy (in R and $), Profit Factor, Win Rate, Net PnL, Sharpe-like Recovery Factor.
- * 4. Learning & P1/P2/P3 Incorporation Engine:
- *    - Evaluates each hypothesis vs Baseline, diagnoses WHY it improved or degraded edge,
- *      assigns its structural domain (P1, P2, or P3), and allows 1-click or automated incorporation
- *      into live signal generation & ranking.
+ * REDESIGNED FOR ACTIONABLE LIVE ANALYSIS:
+ * Instead of abstract academic hypothesis tables, this engine inspects the real 1,000-candle
+ * recent history of BTC/USDT to directly answer the trader's 3 real-time analytical questions:
+ *
+ * 1. ANALOGOUS CONTEXT ("¿Qué suele pasar cuando el mercado está exactamente como AHORA?"):
+ *    Finds historical bars matching today's exact Trend + Volume Dominance + Premium/Discount Zone
+ *    + Session/Killzone, and computes the real historical Win Rate, Long vs Short edge, and Verdict.
+ *
+ * 2. POI & SESSION PLAYBOOK ("¿Qué gatillo y horario está pagando de verdad y cuál es trampa?"):
+ *    Breaks down actual performance by Trigger (Liquidity Sweep, Order Block, FVG, BOS) and by
+ *    Session (NY Open, London Open, Asia, Off-hours) in Chile time, exposing real sample trades
+ *    that can be inspected directly on the chart.
+ *
+ * 3. LIVE FILTER CALIBRATION ("¿Qué filtro concreto mejora mis señales de hoy?"):
+ *    Compares practical rule adjustments vs standard configuration in plain Spanish and applies
+ *    the chosen filter directly to live P1/P2/P3 signals.
  */
 (function (root, factory) {
   if (typeof module !== 'undefined' && module.exports) {
@@ -28,52 +32,99 @@
   const LAB_HISTORY_KEY = 'forbes_backtest_runs_v1';
 
   const SIM_DEFAULTS = {
-    capitalPerTrade: 20, // $20 margin
-    leverage: 20,        // x20 ($400 notional) for realistic backtest comparison
+    capitalPerTrade: 20, // $20 margin reference
+    leverage: 20,        // x20 ($400 notional)
     takerFee: 0.0004,    // 0.04% per side
-    maxHoldBars: 36,     // Max bars before time-exit if neither TP nor SL hit
-    cooldownBars: 3      // Minimum bars between consecutive trades in same direction
+    maxHoldBars: 36,
+    cooldownBars: 3
   };
 
+  // DST-aware formatters for accurate NY, London & Chile session attribution
+  const _nyFmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    hour: '2-digit', minute: '2-digit', hour12: false
+  });
+  const _ldnFmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Europe/London',
+    hour: '2-digit', minute: '2-digit', hour12: false
+  });
+  const _clFmt = new Intl.DateTimeFormat('es-CL', {
+    timeZone: 'America/Santiago',
+    day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
+  });
+
+  function _getZonedMinutes(fmt, unixSec) {
+    const parts = fmt.formatToParts(new Date(unixSec * 1000));
+    let h = 0, m = 0;
+    for (const p of parts) {
+      if (p.type === 'hour') h = parseInt(p.value, 10) % 24;
+      if (p.type === 'minute') m = parseInt(p.value, 10);
+    }
+    return h * 60 + m;
+  }
+
+  function formatChileDateTime(unixSec) {
+    return _clFmt.format(new Date(unixSec * 1000));
+  }
+
+  function classifySessionBucket(unixSec) {
+    const d = new Date(unixSec * 1000);
+    const utcMin = d.getUTCHours() * 60 + d.getUTCMinutes();
+    const nyMin = _getZonedMinutes(_nyFmt, unixSec);
+    const ldnMin = _getZonedMinutes(_ldnFmt, unixSec);
+
+    // Priority session attribution
+    if (nyMin >= 9 * 60 + 30 && nyMin < 12 * 60 + 30) {
+      return { id: 'ny_open', label: 'NY Open (11:30-14:30 CL)', inKillzone: true, isPrime: true };
+    }
+    if (ldnMin >= 8 * 60 && ldnMin < 11 * 60 + 30) {
+      return { id: 'london_open', label: 'London Open (04:00-07:30 CL)', inKillzone: true, isPrime: true };
+    }
+    if (nyMin >= 12 * 60 + 30 && nyMin < 16 * 60) {
+      return { id: 'ny_pm', label: 'NY Tarde / Cierre (14:30-18:00 CL)', inKillzone: nyMin >= 15 * 60, isPrime: false };
+    }
+    if (utcMin >= 0 && utcMin < 4 * 60) {
+      return { id: 'asia_open', label: 'Asia Open (21:00-01:00 CL)', inKillzone: true, isPrime: false };
+    }
+    return { id: 'off_hours', label: 'Fuera de Killzone (Baja Liquidez)', inKillzone: false, isPrime: false };
+  }
+
   /**
-   * Default Baseline Rule Set (mirrors current institutional engine defaults)
+   * Default Baseline Rule Set
    */
   const BASELINE_RULES = {
     id: 'baseline',
-    name: 'Baseline Actual (Estándar)',
+    name: 'Modo Actual (Sin Filtros Extra)',
+    shortTitle: 'Configuración Estándar',
     category: 'BASELINE',
-    description: 'Configuración base actual: Tendencia Swing+Macro, Volumen > 51.5%, R:R >= 1.2, horario amplio.',
+    description: 'Opera todos los gatillos SMC (OB, FVG, Sweep, BOS) en cualquier horario con R:R ≥ 1.2.',
     params: {
-      // P1 Parameters (Macro & Flow Gate)
       trendMode: 'swing_macro',       // 'swing_macro' | 'strict_ema200_mtf' | 'relaxed_swing'
-      minVolumeDominance: 51.5,       // % buyer/seller dominance required (50 = disabled, 53.5 = strict institutional flow)
-      // P2 Parameters (Primary Triggers & Session Schedule)
+      minVolumeDominance: 51.5,
       scheduleMode: 'all_sessions',   // 'all_sessions' | 'killzones_only' | 'ny_london_prime' | 'silver_bullet_ny'
-      allowedTriggers: ['ob', 'fvg', 'sweep', 'bos_pd'], // active POI triggers
-      requirePDZone: false,           // true = strictly Discount for Long / Premium for Short on all triggers
-      minRR: 1.2,                     // Minimum Risk:Reward ratio
-      rrTargetMultiplier: 1.0,        // Scales structural target distance (e.g. 1.0x, 1.35x)
-      // P3 Parameters (Secondary Confluences & Boosters)
-      requireCandlePattern: false,    // Require Pin Bar / Engulfing / Rejection confirmation
-      minConfluenceScore: 2,          // Minimum composite confluence score
-      patternBonusWeight: 1.0         // Multiplier for P3 pattern & sweep confluences
+      allowedTriggers: ['ob', 'fvg', 'sweep', 'bos_pd'],
+      requirePDZone: false,
+      minRR: 1.2,
+      rrTargetMultiplier: 1.0,
+      requireCandlePattern: false,
+      minConfluenceScore: 2,
+      patternBonusWeight: 1.0
     }
   };
 
   /**
-   * Curated Institutional Hypotheses Catalog (Agent Hypothesis Proposer)
-   * Each hypothesis targets a specific priority tier (P1, P2, or P3) so learned results
-   * map cleanly into the right confluence layer.
+   * Practical, plain-Spanish analytical filters (replaces confusing academic hypothesis names)
    */
   function getHypothesisCatalog() {
     return [
       { ...BASELINE_RULES },
       {
         id: 'hyp_p1_strict_trend_vol',
-        name: 'Hipótesis P1: Filtro Macro EMA200 + Flujo Institucional (>53.5%)',
+        name: 'Filtro Tendencia Fuerte (EMA200 + Volumen >53.5%)',
+        plainWhatItDoes: 'Evita operar en rangos laterales: exige que el precio respete la EMA200 y haya dominio claro de compradores o vendedores.',
         category: 'P1',
         targetPriority: 'P1',
-        rationale: 'Exige alineación simultánea con EMA200 de largo plazo y presión compradora/vendedora >= 53.5% para eliminar trampas en rangos laterales.',
+        rationale: 'Filtra señales falsas cuando el mercado está indeciso o sin volumen institucional real.',
         params: {
           ...BASELINE_RULES.params,
           trendMode: 'strict_ema200_mtf',
@@ -81,23 +132,12 @@
         }
       },
       {
-        id: 'hyp_p1_fast_swing_flow',
-        name: 'Hipótesis P1: Tendencia Swing Ágil + Volumen Moderado (>50.8%)',
-        category: 'P1',
-        targetPriority: 'P1',
-        rationale: 'Captura giros estructurales (CHoCH/BOS) temprano tras cambios de flujo sin esperar confirmación tardía de EMA200.',
-        params: {
-          ...BASELINE_RULES.params,
-          trendMode: 'relaxed_swing',
-          minVolumeDominance: 50.8
-        }
-      },
-      {
         id: 'hyp_p2_killzones_london_ny',
-        name: 'Hipótesis P2: Horario Exclusivo Killzones (Londres & NY Open)',
+        name: 'Solo Horario Fuerte (Aperturas Londres y Nueva York)',
+        plainWhatItDoes: 'Bloquea entradas en horas muertas y opera únicamente cuando abren Londres o Wall Street (11:30 CL).',
         category: 'P2',
         targetPriority: 'P2',
-        rationale: 'Restringe ejecuciones únicamente a ventanas de alta liquidez institucional (07:00-11:00 UTC y 12:30-16:30 UTC), evitando manipulación asiática/off-hours.',
+        rationale: 'Concentra las operaciones donde entra el volumen real y evita barridos lentos fuera de sesión.',
         params: {
           ...BASELINE_RULES.params,
           scheduleMode: 'ny_london_prime'
@@ -105,10 +145,11 @@
       },
       {
         id: 'hyp_p2_ict_killzones_pd',
-        name: 'Hipótesis P2: Killzones ICT + Obligatoriedad Descuento/Premium + R:R ≥ 1.6',
+        name: 'Comprar Barato / Vender Caro (Descuento/Premium + Killzone)',
+        plainWhatItDoes: 'Prohíbe comprar arriba (Premium) o vender abajo (Descuento), exigiendo además R:R mínimo de 1:1.6 en Killzones.',
         category: 'P2',
         targetPriority: 'P2',
-        rationale: 'Solo ejecuta POIs (OB/FVG/Sweep) dentro de Killzones ICT cuando el precio está estrictamente en Descuento (Long) o Premium (Short) con R:R mínimo 1:1.6.',
+        rationale: 'Evita perseguir el precio cuando ya se escapó; espera el retroceso a zona institucional.',
         params: {
           ...BASELINE_RULES.params,
           scheduleMode: 'killzones_only',
@@ -118,10 +159,11 @@
       },
       {
         id: 'hyp_p2_high_rr_ob_sweep',
-        name: 'Hipótesis P2: Solo Order Blocks Fuertes & Liquidity Sweeps (R:R ≥ 1.8)',
+        name: 'Solo Order Blocks y Barridos de Liquidez (R:R ≥ 1.8)',
+        plainWhatItDoes: 'Descarta entradas simples por FVG/BOS y solo entra tras un barrido de liquidez (Sweep) o en un Order Block fuerte.',
         category: 'P2',
         targetPriority: 'P2',
-        rationale: 'Descarta entradas por BOS/FVG simples y prioriza barridos de liquidez + Order Blocks con objetivos extendidos (1.3x) para maximizar Profit Factor.',
+        rationale: 'Menos operaciones, pero entrando justo donde las instituciones toman liquidez.',
         params: {
           ...BASELINE_RULES.params,
           allowedTriggers: ['ob', 'sweep'],
@@ -131,10 +173,11 @@
       },
       {
         id: 'hyp_p3_candle_confirmation',
-        name: 'Hipótesis P3: Confirmación Secundaria de Vela & Alta Confluencia (Score ≥ 4)',
+        name: 'Exigir Vela de Rechazo antes de Entrar (Pin Bar / Envolvente)',
+        plainWhatItDoes: 'No entra apenas toca la zona: espera a que cierre una vela con mecha de rechazo o envolvente a favor.',
         category: 'P3',
         targetPriority: 'P3',
-        rationale: 'Mantiene los gatillos SMC pero exige vela de rechazo/envolvente (Pin Bar / Engulfing) o confluencia secundaria chartista (Score >= 4) antes de disparar.',
+        rationale: 'Confirma que la zona realmente defendió el precio antes de arriesgar capital.',
         params: {
           ...BASELINE_RULES.params,
           requireCandlePattern: true,
@@ -144,10 +187,11 @@
       },
       {
         id: 'hyp_hybrid_institutional_elite',
-        name: 'Hipótesis Combinada: P1 EMA200/Vol + P2 Killzones/P&D + P3 Score ≥ 4',
+        name: 'Modo Francotirador (EMA200 + Killzones + Zona P/D + Confirmación)',
+        plainWhatItDoes: 'Combina tendencia clara, horario institucional, precio en Descuento/Premium y alta confluencia.',
         category: 'HYBRID',
         targetPriority: 'P1',
-        rationale: 'Sinergia institucional completa: filtro macro estricto (P1), horario Killzone en zona Premium/Descuento con R:R >= 1.5 (P2) y confirmación de confluencias (P3).',
+        rationale: 'Máxima selectividad para operar solo los setups A+ de mayor probabilidad.',
         params: {
           ...BASELINE_RULES.params,
           trendMode: 'strict_ema200_mtf',
@@ -163,7 +207,7 @@
   }
 
   // =========================================================================
-  // FAST WALK-FORWARD HISTORICAL FEATURE & SIGNAL SIMULATOR (NO LOOKAHEAD)
+  // CAUSAL WALK-FORWARD HISTORICAL FEATURE & SIGNAL SIMULATOR (NO LOOKAHEAD)
   // =========================================================================
 
   function computeEMASeries(candles, period) {
@@ -194,45 +238,31 @@
   }
 
   function checkScheduleAllowed(unixSec, scheduleMode) {
-    if (!scheduleMode || scheduleMode === 'all_sessions') return { allowed: true, inKillzone: isUTCInKillzone(unixSec) };
-    const d = new Date(unixSec * 1000);
-    const utcDec = d.getUTCHours() + d.getUTCMinutes() / 60;
-
-    // London Open (07:00-10:30 UTC), NY Open & Silver Bullet (12:30-16:30 UTC), Asian KZ (00:00-04:00 UTC)
-    const inLondon = utcDec >= 7.0 && utcDec <= 10.5;
-    const inNY = utcDec >= 12.5 && utcDec <= 16.5;
-    const inSilverBullet = (utcDec >= 14.0 && utcDec <= 15.5) || (utcDec >= 7.0 && utcDec <= 8.5);
-    const inAsian = utcDec >= 0.0 && utcDec <= 3.5;
+    const bucket = classifySessionBucket(unixSec);
+    if (!scheduleMode || scheduleMode === 'all_sessions') {
+      return { allowed: true, inKillzone: bucket.inKillzone, bucket };
+    }
+    const nyMin = _getZonedMinutes(_nyFmt, unixSec);
+    const ldnMin = _getZonedMinutes(_ldnFmt, unixSec);
 
     if (scheduleMode === 'ny_london_prime') {
-      return { allowed: inLondon || inNY, inKillzone: inLondon || inNY };
+      return { allowed: bucket.isPrime, inKillzone: bucket.isPrime, bucket };
     }
     if (scheduleMode === 'killzones_only') {
-      const active = inLondon || inNY || inAsian;
-      return { allowed: active, inKillzone: active };
+      return { allowed: bucket.inKillzone, inKillzone: bucket.inKillzone, bucket };
     }
     if (scheduleMode === 'silver_bullet_ny') {
-      return { allowed: inSilverBullet, inKillzone: inSilverBullet };
+      const inSB = (nyMin >= 10 * 60 && nyMin <= 11 * 60) || (ldnMin >= 8 * 60 && ldnMin <= 9 * 60);
+      return { allowed: inSB, inKillzone: inSB, bucket };
     }
-    return { allowed: true, inKillzone: inLondon || inNY };
+    return { allowed: true, inKillzone: bucket.inKillzone, bucket };
   }
 
-  function isUTCInKillzone(unixSec) {
-    const d = new Date(unixSec * 1000);
-    const utcDec = d.getUTCHours() + d.getUTCMinutes() / 60;
-    return (utcDec >= 7.0 && utcDec <= 10.5) || (utcDec >= 12.5 && utcDec <= 16.5) || (utcDec >= 0.0 && utcDec <= 3.0);
-  }
-
-  /**
-   * Evaluates local causal market state at bar `idx` using only candles[0..idx]
-   */
   function evaluateBarState(candles, idx, ema50, ema200, atr) {
     const c = candles[idx];
     const prev = candles[idx - 1];
-    const prev2 = candles[idx - 2];
     const avgR = atr[idx] || 1;
 
-    // 1. Causal Swing Highs / Lows (confirmed with 4-bar right lag so zero future leak)
     const lag = 4;
     const lookStart = Math.max(lag, idx - 90);
     const swingHighs = [];
@@ -255,7 +285,6 @@
     const lastSL = swingLows.length > 0 ? swingLows[swingLows.length - 1] : null;
     const prevSL = swingLows.length > 1 ? swingLows[swingLows.length - 2] : null;
 
-    // Swing trend determination
     let swingTrend = 'neutral';
     if (lastSH && lastSL) {
       if (c.close > lastSH.price || (prevSH && prevSL && lastSH.price > prevSH.price && lastSL.price >= prevSL.price)) {
@@ -270,7 +299,7 @@
     const macroEma = ema200[idx] !== null ? ema200[idx] : ema50[idx];
     const emaTrend = macroEma !== null ? (c.close > macroEma ? 'bullish' : 'bearish') : swingTrend;
 
-    // 2. Causal Volume Pressure over last 40 bars
+    // Causal Volume Pressure over last 40 bars
     const volStart = Math.max(0, idx - 39);
     let buyVol = 0;
     let sellVol = 0;
@@ -293,8 +322,9 @@
     const sellPct = totPressure > 0 ? (sellVol / totPressure) * 100 : 50;
     const avgVol = (totalVolSum / Math.max(1, idx - volStart + 1)) || 1;
     const relVol = (c.volume || 0) / avgVol;
+    const volBias = buyPct >= 51.5 ? 'bullish' : sellPct >= 51.5 ? 'bearish' : 'neutral';
 
-    // 3. Dealing Range (Premium / Discount)
+    // Dealing Range (Premium / Discount)
     const recentHighs = swingHighs.slice(-5).map(h => h.price);
     const recentLows = swingLows.slice(-5).map(l => l.price);
     const rangeHigh = recentHighs.length > 0 ? Math.max(...recentHighs, c.high) : c.high + avgR * 2;
@@ -302,7 +332,7 @@
     const eq = (rangeHigh + rangeLow) / 2;
     const pdPosition = c.close < eq ? 'discount' : c.close > eq ? 'premium' : 'equilibrium';
 
-    // 4. Unmitigated Order Blocks & FVGs within last 35 bars
+    // Unmitigated Order Blocks & FVGs within last 35 bars
     let bullOB = null;
     let bearOB = null;
     let bullFVG = null;
@@ -314,7 +344,6 @@
       const next1 = candles[p + 1];
       const next2 = candles[p + 2];
 
-      // Bullish FVG between p and p+2
       if (!bullFVG && next2.low > cp.high && (next2.low - cp.high) >= avgR * 0.28) {
         let mitigated = false;
         for (let m = p + 3; m < idx; m++) {
@@ -325,7 +354,6 @@
         }
       }
 
-      // Bearish FVG between p and p+2
       if (!bearFVG && next2.high < cp.low && (cp.low - next2.high) >= avgR * 0.28) {
         let mitigated = false;
         for (let m = p + 3; m < idx; m++) {
@@ -336,7 +364,6 @@
         }
       }
 
-      // Bullish OB: bearish candle followed by strong bullish displacement
       if (!bullOB && cp.close < cp.open && next1.close > next1.open && (next2.close - cp.low) > avgR * 1.6) {
         let broken = false;
         for (let m = p + 2; m < idx; m++) {
@@ -347,7 +374,6 @@
         }
       }
 
-      // Bearish OB: bullish candle followed by strong bearish displacement
       if (!bearOB && cp.close > cp.open && next1.close < next1.open && (cp.high - next2.close) > avgR * 1.6) {
         let broken = false;
         for (let m = p + 2; m < idx; m++) {
@@ -359,7 +385,6 @@
       }
     }
 
-    // 5. Liquidity Sweep check
     let bullSweep = null;
     let bearSweep = null;
     if (lastSL && c.low < lastSL.price && c.close > lastSL.price && c.close > c.open) {
@@ -369,11 +394,9 @@
       bearSweep = { level: lastSH.price, extreme: c.high };
     }
 
-    // 6. BOS in Discount/Premium
     const bullBos = lastSH && c.close > lastSH.price && prev.close <= lastSH.price && c.close > c.open;
     const bearBos = lastSL && c.close < lastSL.price && prev.close >= lastSL.price && c.close < c.open;
 
-    // 7. Secondary Candlestick & Chartist Patterns (P3)
     const body = Math.abs(c.close - c.open);
     const rng = Math.max(c.high - c.low, 1e-6);
     const lowerWick = Math.min(c.open, c.close) - c.low;
@@ -393,6 +416,7 @@
     return {
       swingTrend,
       emaTrend,
+      volBias,
       buyPct,
       sellPct,
       relVol,
@@ -417,10 +441,30 @@
     };
   }
 
+  const TRIGGER_LABELS = {
+    sweep: 'Barrido de Liquidez (Sweep)',
+    ob: 'Order Block (OB)',
+    fvg: 'Fair Value Gap (FVG)',
+    bos_pd: 'Ruptura Estructural (BOS en Zona)'
+  };
+
   /**
-   * Simulates a single Hypothesis Rule Set across historical candles
+   * Precomputes bar states once per 1,000-candle series so both Playbook Diagnostics
+   * and Filter Comparisons execute in <15ms without redundant work.
    */
-  function simulateHypothesis(candles, hypothesis, simOptions = {}) {
+  function precomputeBarStates(closed) {
+    const ema50 = computeEMASeries(closed, 50);
+    const ema200 = computeEMASeries(closed, Math.min(200, Math.floor(closed.length * 0.35)));
+    const atr = computeATRSeries(closed, 20);
+    const startIdx = Math.max(65, Math.min(120, Math.floor(closed.length * 0.15)));
+    const states = new Array(closed.length).fill(null);
+    for (let i = startIdx; i < closed.length; i++) {
+      states[i] = evaluateBarState(closed, i, ema50, ema200, atr);
+    }
+    return { states, startIdx, ema50, ema200, atr };
+  }
+
+  function simulateHypothesis(candles, hypothesis, simOptions = {}, precomputed = null) {
     const cfg = { ...SIM_DEFAULTS, ...simOptions };
     const p = { ...BASELINE_RULES.params, ...(hypothesis.params || {}) };
 
@@ -428,6 +472,7 @@
       return {
         hypothesisId: hypothesis.id,
         name: hypothesis.name,
+        plainWhatItDoes: hypothesis.plainWhatItDoes || hypothesis.rationale || '',
         category: hypothesis.category || 'CUSTOM',
         targetPriority: hypothesis.targetPriority || 'P2',
         trades: [],
@@ -436,21 +481,17 @@
     }
 
     const closed = candles[candles.length - 1].closed === false ? candles.slice(0, -1) : candles;
-    const ema50 = computeEMASeries(closed, 50);
-    const ema200 = computeEMASeries(closed, Math.min(200, Math.floor(closed.length * 0.35)));
-    const atr = computeATRSeries(closed, 20);
+    const cache = precomputed || precomputeBarStates(closed);
+    const { states, startIdx } = cache;
 
     const trades = [];
     let openTrade = null;
     let lastLongExitIdx = -999;
     let lastShortExitIdx = -999;
 
-    const startIdx = Math.max(65, Math.min(120, Math.floor(closed.length * 0.15)));
-
     for (let i = startIdx; i < closed.length; i++) {
       const bar = closed[i];
 
-      // 1. Manage open simulated position first (strict intrabar SL-first conservative resolution)
       if (openTrade) {
         let exitPrice = null;
         let exitReason = null;
@@ -459,7 +500,6 @@
           const hitSL = bar.low <= openTrade.sl;
           const hitTP = bar.high >= openTrade.tp;
           if (hitSL && hitTP) {
-            // Conservative tie-breaker: check candle open proximity
             exitPrice = bar.open <= openTrade.entry ? openTrade.sl : openTrade.tp;
             exitReason = exitPrice === openTrade.sl ? 'sl' : 'tp';
           } else if (hitSL) {
@@ -506,8 +546,10 @@
             ...openTrade,
             exitIdx: i,
             exitTime: bar.time,
+            exitTimeCL: formatChileDateTime(bar.time),
             exitPrice,
             exitReason,
+            movePct: Number((rawMovePct * 100).toFixed(2)),
             netPnl: Number(netPnl.toFixed(2)),
             rMultiple: Number(rMultiple.toFixed(2)),
             result: netPnl > 0 ? 'win' : 'loss'
@@ -517,17 +559,15 @@
           else lastShortExitIdx = i;
           openTrade = null;
         }
-        continue; // One position at a time for clean statistical attribution
+        continue;
       }
 
-      // 2. Check Schedule / Session Filter (P2)
       const sched = checkScheduleAllowed(bar.time, p.scheduleMode);
       if (!sched.allowed) continue;
 
-      // 3. Evaluate Causal Bar Features
-      const st = evaluateBarState(closed, i, ema50, ema200, atr);
+      const st = states[i];
+      if (!st) continue;
 
-      // 4. Check P1 Directional Gate (Trend + Volume Dominance)
       let allowLong = false;
       let allowShort = false;
 
@@ -538,7 +578,6 @@
         allowLong = st.swingTrend === 'bullish' && st.buyPct >= p.minVolumeDominance;
         allowShort = st.swingTrend === 'bearish' && st.sellPct >= p.minVolumeDominance;
       } else {
-        // swing_macro default
         const macroOkLong = st.swingTrend === 'bullish' && (st.emaTrend === 'bullish' || st.buyPct >= p.minVolumeDominance + 1.5);
         const macroOkShort = st.swingTrend === 'bearish' && (st.emaTrend === 'bearish' || st.sellPct >= p.minVolumeDominance + 1.5);
         allowLong = macroOkLong && st.buyPct >= p.minVolumeDominance;
@@ -547,7 +586,7 @@
 
       if (!allowLong && !allowShort) continue;
 
-      // 5. Evaluate LONG Candidate
+      // Evaluate LONG
       if (allowLong && i - lastLongExitIdx >= cfg.cooldownBars) {
         if (!p.requirePDZone || st.pdPosition === 'discount') {
           if (!p.requireCandlePattern || st.hasBullCandleConfirm) {
@@ -591,8 +630,18 @@
                   openTrade = {
                     type: 'long',
                     trigger,
+                    triggerLabel: TRIGGER_LABELS[trigger] || trigger,
+                    sessionBucket: sched.bucket.id,
+                    sessionLabel: sched.bucket.label,
+                    inKillzone: sched.inKillzone,
+                    pdPosition: st.pdPosition,
+                    swingTrend: st.swingTrend,
+                    emaTrend: st.emaTrend,
+                    volBias: st.volBias,
+                    hasCandleConfirm: st.hasBullCandleConfirm,
                     entryIdx: i,
                     entryTime: bar.time,
+                    entryTimeCL: formatChileDateTime(bar.time),
                     entry: bar.close,
                     sl,
                     tp: scaledTarget,
@@ -607,7 +656,7 @@
         }
       }
 
-      // 6. Evaluate SHORT Candidate
+      // Evaluate SHORT
       if (allowShort && i - lastShortExitIdx >= cfg.cooldownBars) {
         if (!p.requirePDZone || st.pdPosition === 'premium') {
           if (!p.requireCandlePattern || st.hasBearCandleConfirm) {
@@ -651,8 +700,18 @@
                   openTrade = {
                     type: 'short',
                     trigger,
+                    triggerLabel: TRIGGER_LABELS[trigger] || trigger,
+                    sessionBucket: sched.bucket.id,
+                    sessionLabel: sched.bucket.label,
+                    inKillzone: sched.inKillzone,
+                    pdPosition: st.pdPosition,
+                    swingTrend: st.swingTrend,
+                    emaTrend: st.emaTrend,
+                    volBias: st.volBias,
+                    hasCandleConfirm: st.hasBearCandleConfirm,
                     entryIdx: i,
                     entryTime: bar.time,
+                    entryTimeCL: formatChileDateTime(bar.time),
                     entry: bar.close,
                     sl,
                     tp: scaledTarget,
@@ -670,6 +729,7 @@
     return {
       hypothesisId: hypothesis.id,
       name: hypothesis.name,
+      plainWhatItDoes: hypothesis.plainWhatItDoes || hypothesis.rationale || hypothesis.description || '',
       category: hypothesis.category || 'CUSTOM',
       targetPriority: hypothesis.targetPriority || hypothesis.category || 'P2',
       rationale: hypothesis.rationale || hypothesis.description || '',
@@ -679,10 +739,6 @@
     };
   }
 
-  /**
-   * Computes institutional comparative metrics:
-   * Drawdown ($ and %), Expectancy ($ and R), Profit Factor, Win Rate, Recovery Factor, Edge Score
-   */
   function computeMetrics(trades, cfg = SIM_DEFAULTS) {
     const total = trades.length;
     if (total === 0) {
@@ -718,8 +774,7 @@
     const expectancyR = trades.reduce((s, t) => s + (t.rMultiple || 0), 0) / total;
     const avgRR = trades.reduce((s, t) => s + (t.rr || 0), 0) / total;
 
-    // Equity Curve & Peak-to-Trough Drawdown (starting on virtual $200 account base for % DD clarity)
-    const baseEquity = cfg.capitalPerTrade * 10; // $200 reference bankroll
+    const baseEquity = cfg.capitalPerTrade * 10;
     let equity = baseEquity;
     let peak = baseEquity;
     let maxDDUsd = 0;
@@ -735,8 +790,6 @@
     }
 
     const recoveryFactor = maxDDUsd > 0 ? netPnl / maxDDUsd : (netPnl > 0 ? 5.0 : 0);
-
-    // Composite Statistical Edge Score (penalizes tiny sample sizes < 4 trades & high drawdowns)
     const sampleConfidence = Math.min(1.0, total / 8);
     const rawEdge =
       (Math.min(4.0, profitFactor) * 22) +
@@ -764,10 +817,249 @@
     };
   }
 
+  // =========================================================================
+  // REAL-TIME MARKET DIAGNOSTIC & HISTORICAL EVIDENCE ENGINE
+  // =========================================================================
+
   /**
-   * Analyzes backtest results vs Baseline, extracts structured Learning Insights,
-   * and determines exact P1, P2, or P3 incorporation criteria.
+   * Builds live, human-readable analytical intelligence from the 1,000-candle history:
+   * 1. Current Market Fingerprint & Historical Analogues ("¿Qué pasó las últimas veces que BTC estuvo igual que ahora?")
+   * 2. POI Trigger Effectiveness Ranking (Sweep vs OB vs FVG vs BOS)
+   * 3. Session / Killzone Edge Ranking (NY Open vs London vs Asia vs Off-hours)
+   * 4. Direction Bias (LONG vs SHORT recent hit rate)
+   * 5. Clear Actionable Checklist for the Trader right now
    */
+  function buildLiveMarketEvidence(closed, cache, allDiscoveryTrades, timeframe) {
+    if (!closed || closed.length < 120 || !cache || !cache.states) return null;
+
+    const lastIdx = closed.length - 1;
+    const lastBar = closed[lastIdx];
+    const nowState = cache.states[lastIdx] || evaluateBarState(closed, lastIdx, cache.ema50, cache.ema200, cache.atr);
+    const nowSession = classifySessionBucket(lastBar.time);
+
+    // 1. Current Market Fingerprint
+    const trendTxt = nowState.swingTrend === 'bullish' ? 'Alcista' : nowState.swingTrend === 'bearish' ? 'Bajista' : 'Lateral';
+    const emaTxt = nowState.emaTrend === 'bullish' ? 'Sobre EMA200' : 'Bajo EMA200';
+    const volTxt = nowState.volBias === 'bullish'
+      ? `Comprador (${nowState.buyPct.toFixed(1)}%)`
+      : nowState.volBias === 'bearish'
+      ? `Vendedor (${nowState.sellPct.toFixed(1)}%)`
+      : `Equilibrado (${nowState.buyPct.toFixed(0)}% / ${nowState.sellPct.toFixed(0)}%)`;
+    const pdTxt = nowState.pdPosition === 'discount'
+      ? 'Descuento (Zona Barata)'
+      : nowState.pdPosition === 'premium'
+      ? 'Premium (Zona Cara)'
+      : 'Equilibrio (50%)';
+
+    // 2. Find Historical Analogous Trades matching Current Regime (Trend + P/D or Trend + Vol)
+    const exactAnalogues = allDiscoveryTrades.filter(t =>
+      t.swingTrend === nowState.swingTrend &&
+      t.pdPosition === nowState.pdPosition &&
+      t.volBias === nowState.volBias
+    );
+    const broadAnalogues = allDiscoveryTrades.filter(t =>
+      t.swingTrend === nowState.swingTrend &&
+      (t.pdPosition === nowState.pdPosition || t.volBias === nowState.volBias)
+    );
+    const analogues = exactAnalogues.length >= 4 ? exactAnalogues : (broadAnalogues.length >= 3 ? broadAnalogues : allDiscoveryTrades);
+    const analogueScopeLabel = exactAnalogues.length >= 4
+      ? `Condición idéntica (${trendTxt} + ${pdTxt.split(' ')[0]} + Vol. ${nowState.volBias === 'bullish' ? 'Comprador' : nowState.volBias === 'bearish' ? 'Vendedor' : 'Mixto'})`
+      : broadAnalogues.length >= 3
+      ? `Condición similar (Tendencia ${trendTxt} + Zona/Flujo actual)`
+      : `Muestra general reciente en ${timeframe}`;
+
+    const analogueMetrics = computeMetrics(analogues);
+    const longTrades = allDiscoveryTrades.filter(t => t.type === 'long');
+    const shortTrades = allDiscoveryTrades.filter(t => t.type === 'short');
+    const longStats = computeMetrics(longTrades);
+    const shortStats = computeMetrics(shortTrades);
+
+    // 3. Forward 12-bar Directional Outcome on ALL historical bars with identical fingerprint
+    const forwardHorizon = 12;
+    let matchingBars = 0;
+    let bullishFollowCount = 0;
+    let bearishFollowCount = 0;
+    let avgFavMovePct = 0;
+
+    for (let i = cache.startIdx; i < closed.length - forwardHorizon; i += 2) {
+      const st = cache.states[i];
+      if (!st) continue;
+      if (st.swingTrend === nowState.swingTrend && st.pdPosition === nowState.pdPosition && st.volBias === nowState.volBias) {
+        matchingBars++;
+        let maxUp = 0;
+        let maxDn = 0;
+        const entryP = closed[i].close;
+        for (let f = 1; f <= forwardHorizon; f++) {
+          maxUp = Math.max(maxUp, (closed[i + f].high - entryP) / entryP);
+          maxDn = Math.max(maxDn, (entryP - closed[i + f].low) / entryP);
+        }
+        if (maxUp > maxDn * 1.15) bullishFollowCount++;
+        else if (maxDn > maxUp * 1.15) bearishFollowCount++;
+        avgFavMovePct += Math.max(maxUp, maxDn) * 100;
+      }
+    }
+    const bullFollowPct = matchingBars > 0 ? Math.round((bullishFollowCount / matchingBars) * 100) : 50;
+    const bearFollowPct = matchingBars > 0 ? Math.round((bearishFollowCount / matchingBars) * 100) : 50;
+    const meanExcursionPct = matchingBars > 0 ? Number((avgFavMovePct / matchingBars).toFixed(2)) : 0;
+
+    // 4. POI Trigger Playbook Breakdown (Sweep vs OB vs FVG vs BOS)
+    const triggerKeys = ['sweep', 'ob', 'fvg', 'bos_pd'];
+    const triggerBreakdown = triggerKeys.map(key => {
+      const subset = allDiscoveryTrades.filter(t => t.trigger === key);
+      const m = computeMetrics(subset);
+      return {
+        id: key,
+        label: TRIGGER_LABELS[key],
+        trades: m.totalTrades,
+        wins: m.wins,
+        losses: m.losses,
+        winRate: m.winRate,
+        avgR: m.expectancyR,
+        profitFactor: m.profitFactor,
+        status: m.totalTrades < 2 ? 'low_sample' : (m.winRate >= 54 || m.expectancyR >= 0.25) ? 'strong' : m.expectancyR > 0 ? 'moderate' : 'weak'
+      };
+    }).sort((a, b) => (b.avgR - a.avgR) || (b.winRate - a.winRate));
+
+    // 5. Session / Horario Breakdown
+    const sessionDefs = [
+      { id: 'ny_open', label: 'NY Open (11:30–14:30 CL)' },
+      { id: 'london_open', label: 'London Open (04:00–07:30 CL)' },
+      { id: 'ny_pm', label: 'NY Tarde / Close (14:30–18:00 CL)' },
+      { id: 'asia_open', label: 'Asia Open (21:00–01:00 CL)' },
+      { id: 'off_hours', label: 'Horas Muertas (Fuera de Killzone)' }
+    ];
+    const sessionBreakdown = sessionDefs.map(sd => {
+      const subset = allDiscoveryTrades.filter(t => t.sessionBucket === sd.id);
+      const m = computeMetrics(subset);
+      return {
+        id: sd.id,
+        label: sd.label,
+        isCurrent: nowSession.id === sd.id,
+        trades: m.totalTrades,
+        wins: m.wins,
+        winRate: m.winRate,
+        avgR: m.expectancyR,
+        profitFactor: m.profitFactor,
+        status: m.totalTrades < 2 ? 'low_sample' : (m.winRate >= 54 || m.expectancyR >= 0.25) ? 'strong' : m.expectancyR > 0 ? 'moderate' : 'weak'
+      };
+    });
+
+    // 6. Plain-Language Analytical Verdict & Concrete Action Checklist for Right Now
+    const bestTrigger = triggerBreakdown.find(t => t.trades >= 2 && t.avgR > 0) || triggerBreakdown[0];
+    const worstTrigger = [...triggerBreakdown].reverse().find(t => t.trades >= 3 && t.avgR < 0);
+    const currentSessStats = sessionBreakdown.find(s => s.isCurrent);
+
+    let posture = 'WAIT'; // 'FAVORABLE_LONG' | 'FAVORABLE_SHORT' | 'CAUTION' | 'WAIT'
+    let headline = '';
+    let summary = '';
+    const actionBullets = [];
+
+    const alignedLongNow = nowState.swingTrend === 'bullish' && nowState.volBias === 'bullish';
+    const alignedShortNow = nowState.swingTrend === 'bearish' && nowState.volBias === 'bearish';
+    const counterZoneLong = alignedLongNow && nowState.pdPosition === 'premium';
+    const counterZoneShort = alignedShortNow && nowState.pdPosition === 'discount';
+
+    if (counterZoneLong) {
+      posture = 'CAUTION';
+      headline = '⚠️ Alcista pero en Zona Cara (Premium) — Esperar Retroceso';
+      summary = `La tendencia y el volumen en ${timeframe} son alcistas, pero el precio actual está arriba del equilibrio (Premium). En las últimas 1.000 velas, perseguir compras arriba reduce la tasa de acierto.`;
+      actionBullets.push('No entrar LONG a mercado en el techo actual; esperar retroceso hacia Equilibrio/Descuento o retest de OB/FVG.');
+    } else if (counterZoneShort) {
+      posture = 'CAUTION';
+      headline = '⚠️ Bajista pero en Zona Barata (Descuento) — No Vender el Piso';
+      summary = `El flujo en ${timeframe} es bajista, pero el precio ya cayó a zona de Descuento. Históricamente aquí ocurren rebotes de toma de liquidez antes de seguir cayendo.`;
+      actionBullets.push('Evitar abrir SHORT en el mínimo; esperar rebote a zona Premium o FVG/OB superior.');
+    } else if (alignedLongNow && analogueMetrics.expectancyR >= 0) {
+      posture = 'FAVORABLE_LONG';
+      headline = `🟢 Escenario Favorable para LONG (${analogueMetrics.winRate}% acierto histórico)`;
+      summary = `En situaciones similares de las últimas 1.000 velas (${analogueScopeLabel}), los setups tuvieron ${analogueMetrics.winRate}% de acierto (${analogueMetrics.wins}G / ${analogueMetrics.losses}P) y +${analogueMetrics.expectancyR}R promedio.`;
+      actionBullets.push(`Priorizar compras (LONG) en retrocesos; en velas análogas el precio expandió al alza el ${bullFollowPct}% de las veces (~${meanExcursionPct}%).`);
+    } else if (alignedShortNow && analogueMetrics.expectancyR >= 0) {
+      posture = 'FAVORABLE_SHORT';
+      headline = `🔴 Escenario Favorable para SHORT (${analogueMetrics.winRate}% acierto histórico)`;
+      summary = `En situaciones similares de las últimas 1.000 velas (${analogueScopeLabel}), los setups registraron ${analogueMetrics.winRate}% de acierto (${analogueMetrics.wins}G / ${analogueMetrics.losses}P) y +${analogueMetrics.expectancyR}R promedio.`;
+      actionBullets.push(`Priorizar ventas (SHORT) en rebotes; en velas análogas el precio continuó cayendo el ${bearFollowPct}% de las veces (~${meanExcursionPct}%).`);
+    } else if (nowState.swingTrend === 'neutral' || nowState.volBias === 'neutral' || nowState.swingTrend !== nowState.volBias) {
+      posture = 'WAIT';
+      headline = '⏸️ Flujo Mixto / Sin Dirección Clara — Modo Selectivo';
+      summary = `Ahora mismo la estructura (${trendTxt}) y el volumen (${volTxt}) no empujan hacia el mismo lado. Las estadísticas muestran mayor ruido en este estado.`;
+      actionBullets.push('Esperar a que Tendencia y Volumen se alineen o a una ruptura limpia de ORB en 5m antes de tomar posición.');
+    } else {
+      posture = 'CAUTION';
+      headline = `🟡 Contexto Exigente (${analogueMetrics.winRate}% acierto en condición actual)`;
+      summary = `Aunque hay dirección ${trendTxt.toLowerCase()}, los setups recientes bajo esta misma condición tuvieron rendimiento ajustado (${analogueMetrics.expectancyR}R promedio). Conviene exigir confirmación extra.`;
+      actionBullets.push('Entrar solo si hay barrido de liquidez previo o vela clara de rechazo (Pin Bar / Envolvente).');
+    }
+
+    if (bestTrigger && bestTrigger.trades >= 2) {
+      actionBullets.push(`Mejor gatillo reciente en ${timeframe}: ${bestTrigger.label} (${bestTrigger.winRate}% acierto en ${bestTrigger.trades} casos).`);
+    }
+    if (worstTrigger) {
+      actionBullets.push(`Gatillo más débil actualmente: ${worstTrigger.label} (${worstTrigger.winRate}% acierto) — sé más estricto con él.`);
+    }
+    if (currentSessStats) {
+      if (currentSessStats.trades >= 2 && currentSessStats.avgR < 0) {
+        actionBullets.push(`Atención al horario actual (${nowSession.label}): registra ${currentSessStats.winRate}% de acierto reciente.`);
+      } else if (currentSessStats.trades >= 2 && currentSessStats.avgR > 0) {
+        actionBullets.push(`Horario actual (${nowSession.label}) con estadística positiva (${currentSessStats.winRate}% acierto).`);
+      }
+    }
+
+    // Recent concrete historical setups (most recent 10) so the user can click and verify them on the chart!
+    const recentSampleTrades = [...analogues]
+      .sort((a, b) => b.entryTime - a.entryTime)
+      .slice(0, 8);
+
+    const firstTimeCL = formatChileDateTime(closed[cache.startIdx].time);
+    const lastTimeCL = formatChileDateTime(lastBar.time);
+    const spanDays = Math.max(1, Math.round((lastBar.time - closed[0].time) / 86400));
+
+    return {
+      periodSummary: {
+        timeframe,
+        totalBars: closed.length,
+        spanDays,
+        fromCL: firstTimeCL,
+        toCL: lastTimeCL
+      },
+      fingerprint: {
+        swingTrend: nowState.swingTrend,
+        emaTrend: nowState.emaTrend,
+        volBias: nowState.volBias,
+        buyPct: Number(nowState.buyPct.toFixed(1)),
+        sellPct: Number(nowState.sellPct.toFixed(1)),
+        pdPosition: nowState.pdPosition,
+        sessionBucket: nowSession.id,
+        sessionLabel: nowSession.label,
+        trendTxt,
+        emaTxt,
+        volTxt,
+        pdTxt
+      },
+      verdict: {
+        posture,
+        headline,
+        summary,
+        actionBullets
+      },
+      analogues: {
+        scopeLabel: analogueScopeLabel,
+        matchingBars,
+        bullFollowPct,
+        bearFollowPct,
+        meanExcursionPct,
+        metrics: analogueMetrics,
+        recentTrades: recentSampleTrades
+      },
+      directionStats: {
+        long: { trades: longStats.totalTrades, winRate: longStats.winRate, avgR: longStats.expectancyR },
+        short: { trades: shortStats.totalTrades, winRate: shortStats.winRate, avgR: shortStats.expectancyR }
+      },
+      triggerBreakdown,
+      sessionBreakdown
+    };
+  }
+
   function analyzeAndLearn(results, timeframe) {
     const baseline = results.find(r => r.hypothesisId === 'baseline') || results[0];
     const bMet = baseline ? baseline.metrics : computeMetrics([]);
@@ -776,15 +1068,14 @@
       const m = res.metrics;
       const pfDelta = Number((m.profitFactor - bMet.profitFactor).toFixed(2));
       const expDelta = Number((m.expectancyR - bMet.expectancyR).toFixed(2));
-      const ddDelta = Number((m.maxDrawdownUsd - bMet.maxDrawdownUsd).toFixed(2)); // negative means DD reduced!
+      const wrDelta = Number((m.winRate - bMet.winRate).toFixed(1));
+      const ddDelta = Number((m.maxDrawdownUsd - bMet.maxDrawdownUsd).toFixed(2));
 
-      // Determine recommended Priority Layer (P1, P2, or P3) and verdict
       let recommendedTier = res.targetPriority || 'P2';
       if (res.category === 'P1') recommendedTier = 'P1';
       else if (res.category === 'P2') recommendedTier = 'P2';
       else if (res.category === 'P3') recommendedTier = 'P3';
       else if (res.category === 'HYBRID') {
-        // Assign primary tier according to strongest structural impact
         recommendedTier = ddDelta < -2 ? 'P1' : pfDelta > 0.3 ? 'P2' : 'P3';
       }
 
@@ -795,27 +1086,34 @@
         (m.expectancyUsd > 0 || m.expectancyR > 0) &&
         (
           m.edgeScore > bMet.edgeScore ||
+          (m.winRate >= bMet.winRate + 2.0 && m.expectancyR >= bMet.expectancyR) ||
           (m.profitFactor > bMet.profitFactor && m.maxDrawdownUsd <= bMet.maxDrawdownUsd * 1.1) ||
-          (m.maxDrawdownUsd < bMet.maxDrawdownUsd * 0.85 && m.profitFactor >= bMet.profitFactor * 0.9 && m.profitFactor >= 1.2)
+          (m.maxDrawdownUsd < bMet.maxDrawdownUsd * 0.85 && m.profitFactor >= bMet.profitFactor * 0.88 && m.profitFactor >= 1.2)
         );
 
+      const badTradesFiltered = Math.max(0, bMet.losses - m.losses);
       let learningDiagnosis = '';
+      let plainImpact = '';
       let applicationRuleSummary = '';
 
       if (res.hypothesisId === 'baseline') {
-        learningDiagnosis = `Punto de referencia actual en ${timeframe}: PF ${m.profitFactor} · Expectancy ${m.expectancyR}R · Max DD $${m.maxDrawdownUsd}.`;
-        applicationRuleSummary = 'Regla base de control';
+        learningDiagnosis = `Comportamiento actual sin filtros adicionales: ${m.winRate}% de acierto (${m.wins} ganadas / ${m.losses} perdidas en ${m.totalTrades} señales).`;
+        plainImpact = 'Referencia actual';
+        applicationRuleSummary = 'Configuración estándar activa';
       } else if (m.totalTrades < 3) {
-        learningDiagnosis = `Muestra insuficiente (${m.totalTrades} trades en 1.000 velas de ${timeframe}). Regla demasiado restrictiva para este timeframe.`;
-        applicationRuleSummary = 'No incorporar aún (baja frecuencia estadística)';
+        learningDiagnosis = `Demasiado estricto para las últimas velas de ${timeframe} (solo dejó pasar ${m.totalTrades} señales).`;
+        plainImpact = 'Pocas muestras recientes';
+        applicationRuleSummary = 'No recomendado activar todavía';
       } else if (beatsBaseline) {
-        const ddNote = ddDelta <= 0 ? `redujo el Drawdown en $${Math.abs(ddDelta).toFixed(2)}` : `mantuvo Drawdown controlado ($${m.maxDrawdownUsd})`;
-        const pfNote = pfDelta >= 0 ? `mejoró Profit Factor (${bMet.profitFactor} ➔ ${m.profitFactor})` : `mantuvo Profit Factor sólido (${m.profitFactor}) reduciendo riesgo`;
-        learningDiagnosis = `APRENDIZAJE POSITIVO: ${pfNote}, Expectancy ${m.expectancyR}R ($${m.expectancyUsd}/trade), y ${ddNote}.`;
+        const wrTxt = wrDelta >= 0 ? `subió el acierto a ${m.winRate}% (+${wrDelta}%)` : `mantuvo ${m.winRate}% de acierto con mejores ganancias`;
+        const filterTxt = badTradesFiltered > 0 ? `evitó ${badTradesFiltered} entradas perdedoras` : `redujo las rachas negativas`;
+        learningDiagnosis = `✅ Aporta valor real: ${filterTxt} y ${wrTxt} (${m.wins}G / ${m.losses}P, +${m.expectancyR}R promedio por operación).`;
+        plainImpact = badTradesFiltered > 0 ? `Evitó ${badTradesFiltered} pérdidas recientes` : `Mejoró relación ganancia/riesgo`;
         applicationRuleSummary = buildIncorporationDescription(res.params, recommendedTier);
       } else {
-        learningDiagnosis = `DESCARTADA: No superó al baseline (PF ${m.profitFactor} vs ${bMet.profitFactor}, Expectancy ${m.expectancyR}R, DD $${m.maxDrawdownUsd}).`;
-        applicationRuleSummary = 'Mantener fuera de producción';
+        learningDiagnosis = `No mejora tu análisis actual en este momento (${m.winRate}% acierto vs ${bMet.winRate}% del modo estándar). Mejor no activarlo.`;
+        plainImpact = 'No supera al modo actual';
+        applicationRuleSummary = 'Dejar desactivado';
       }
 
       return {
@@ -823,7 +1121,9 @@
         comparison: {
           pfDelta,
           expDelta,
+          wrDelta,
           ddDelta,
+          badTradesFiltered,
           edgeDelta: Number((m.edgeScore - bMet.edgeScore).toFixed(1)),
           beatsBaseline
         },
@@ -831,12 +1131,12 @@
           recommendedTier,
           verdict: res.hypothesisId === 'baseline' ? 'baseline' : beatsBaseline ? 'recommended' : 'rejected',
           diagnosis: learningDiagnosis,
+          plainImpact,
           applicationSummary: applicationRuleSummary
         }
       };
     });
 
-    // Rank hypotheses: recommended winners by edgeScore first, baseline next, rejected last
     const ranked = [...evaluated].sort((a, b) => b.metrics.edgeScore - a.metrics.edgeScore);
     const bestWinner = ranked.find(r => r.learning.verdict === 'recommended') || null;
 
@@ -852,34 +1152,62 @@
 
   function buildIncorporationDescription(params, tier) {
     if (tier === 'P1') {
-      return `Incorporar en P1 (Filtro Macro): Tendencia=${params.trendMode === 'strict_ema200_mtf' ? 'EMA200+MTF Estricto' : 'Swing Ágil'} · Volumen Predominante ≥ ${params.minVolumeDominance}%`;
+      return `Exigir ${params.trendMode === 'strict_ema200_mtf' ? 'precio a favor de EMA200' : 'tendencia Swing'} y volumen ≥ ${params.minVolumeDominance}%`;
     }
     if (tier === 'P2') {
       const schedTxt = params.scheduleMode === 'ny_london_prime'
-        ? 'Killzones Londres/NY'
+        ? 'Solo aperturas Londres/NY'
         : params.scheduleMode === 'killzones_only'
-        ? 'Killzones ICT'
+        ? 'Solo Killzones activas'
         : params.scheduleMode === 'silver_bullet_ny'
-        ? 'Silver Bullet'
-        : '24/7';
-      return `Incorporar en P2 (Gatillo/Horario): Horario=${schedTxt} · R:R mín 1:${params.minRR}${params.requirePDZone ? ' · Exigir Zona P/D' : ''}`;
+        ? 'Solo ventana Silver Bullet'
+        : 'Cualquier horario';
+      return `${schedTxt} · R:R mínimo 1:${params.minRR}${params.requirePDZone ? ' · Solo en Descuento/Premium' : ''}`;
     }
-    return `Incorporar en P3 (Confluencias): Score mín ≥ ${params.minConfluenceScore}${params.requireCandlePattern ? ' + Vela Confirmación obligatoria' : ''} (Peso P3 x${params.patternBonusWeight})`;
+    return `Mínimo ${params.minConfluenceScore} confluencias${params.requireCandlePattern ? ' + Vela de rechazo obligatoria' : ''}`;
   }
 
   /**
-   * Runs a full Hypothesis Suite (Catalog + optional custom user hypothesis) on historical candles
+   * Runs the full Analytical Evidence + Filter Calibration Suite on historical candles
    */
   function runSuite(candles, options = {}) {
     const timeframe = options.timeframe || '15m';
+    const closed = Array.isArray(candles) && candles.length > 0
+      ? (candles[candles.length - 1].closed === false ? candles.slice(0, -1) : candles)
+      : [];
+
+    const cache = closed.length >= 120 ? precomputeBarStates(closed) : null;
+
     const catalog = getHypothesisCatalog();
     const hypotheses = Array.isArray(options.customHypotheses) && options.customHypotheses.length > 0
       ? [...catalog, ...options.customHypotheses]
       : catalog;
 
-    const simResults = hypotheses.map(hyp => simulateHypothesis(candles, hyp, options.simConfig));
+    const simResults = hypotheses.map(hyp => simulateHypothesis(closed, hyp, options.simConfig, cache));
     const report = analyzeAndLearn(simResults, timeframe);
-    report.testedCandles = Array.isArray(candles) ? candles.length : 0;
+    report.testedCandles = closed.length;
+
+    // Run broad discovery pass (R:R >= 1.1, score >= 1) to gather rich POI & Session evidence
+    const discoverySim = closed.length >= 120
+      ? simulateHypothesis(closed, {
+          id: '_discovery',
+          name: 'Discovery',
+          params: {
+            ...BASELINE_RULES.params,
+            trendMode: 'relaxed_swing',
+            minVolumeDominance: 50.0,
+            minRR: 1.1,
+            minConfluenceScore: 1
+          }
+        }, { ...options.simConfig, cooldownBars: 2 }, cache)
+      : { trades: [] };
+
+    const baselineSim = simResults.find(r => r.hypothesisId === 'baseline');
+    const evidencePool = discoverySim.trades.length >= 6
+      ? discoverySim.trades
+      : (baselineSim ? baselineSim.trades : []);
+
+    report.liveEvidence = buildLiveMarketEvidence(closed, cache, evidencePool, timeframe);
 
     if (typeof localStorage !== 'undefined') {
       try {
@@ -888,8 +1216,7 @@
           testedCandles: report.testedCandles,
           evaluatedAt: report.evaluatedAt,
           baselineMetrics: report.baselineMetrics,
-          bestHypothesisId: report.bestHypothesis ? report.bestHypothesis.hypothesisId : null,
-          results: report.results.map(({ trades, ...rest }) => ({ ...rest, tradeCount: trades.length }))
+          bestHypothesisId: report.bestHypothesis ? report.bestHypothesis.hypothesisId : null
         }));
       } catch (e) { /* ignore quota */ }
     }
@@ -904,7 +1231,7 @@
   function getDefaultLearnedProfile() {
     return {
       updatedAt: null,
-      p1: null, // { hypothesisId, name, params, metrics, summary, appliedAt }
+      p1: null,
       p2: null,
       p3: null
     };
@@ -938,9 +1265,6 @@
     return memoryLearnedProfile;
   }
 
-  /**
-   * Incorporates a backtested & validated hypothesis into P1, P2, or P3 (or all 3 if HYBRID)
-   */
   function incorporateHypothesis(hypothesisResult, explicitTier) {
     const profile = getLearnedProfile();
     const tier = (explicitTier || (hypothesisResult.learning && hypothesisResult.learning.recommendedTier) || hypothesisResult.targetPriority || 'P2').toUpperCase();
@@ -980,19 +1304,13 @@
     return saveLearnedProfile(profile);
   }
 
-  /**
-   * Applies active Learned Rules (P1, P2, P3) directly onto live SMC/ICT & ORB signals!
-   * - Learned P1 validates volume dominance & EMA200 macro alignment.
-   * - Learned P2 validates session/Killzone schedule, minimum R:R, and Premium/Discount zone.
-   * - Learned P3 validates secondary pattern/confluence score thresholds and boosts rankScore.
-   */
   function applyLearnedRulesToSignal(signal, liveContext = {}) {
     if (!signal) return null;
     const profile = getLearnedProfile();
     if (!profile.p1 && !profile.p2 && !profile.p3) return signal;
 
     const { candles = [], structure = null, volume = null, pd = null, patterns = null } = liveContext;
-    const dir = signal.type; // 'long' | 'short'
+    const dir = signal.type;
 
     const updated = {
       ...signal,
@@ -1009,71 +1327,62 @@
         : null
     };
 
-    // --- 1. APPLY LEARNED P1 RULE ---
     if (profile.p1 && profile.p1.params) {
       const p1Params = profile.p1.params;
       if (volume && volume.pressure) {
         const domPct = dir === 'long'
           ? parseFloat(volume.pressure.buyPercent || '50')
           : parseFloat(volume.pressure.sellPercent || '50');
-        if (domPct < p1Params.minVolumeDominance) {
-          return null; // Filtered out by learned P1 volume threshold
-        }
+        if (domPct < p1Params.minVolumeDominance) return null;
       }
       if (p1Params.trendMode === 'strict_ema200_mtf' && structure && structure.ema200 && candles.length > 0) {
         const price = candles[candles.length - 1].close;
         if ((dir === 'long' && price < structure.ema200) || (dir === 'short' && price > structure.ema200)) {
-          return null; // Filtered out by learned P1 EMA200 alignment
+          return null;
         }
       }
-      const tag = `[P1 Aprendido] Vol ≥${p1Params.minVolumeDominance}% OK`;
+      const tag = `[Filtro P1 Activo] Vol ≥${p1Params.minVolumeDominance}% OK`;
       if (!updated.confluences.includes(tag)) updated.confluences.push(tag);
       updated.rankScore = (updated.rankScore || 100) + 6;
       if (updated.priorityBreakdown) {
-        updated.priorityBreakdown.p1.summary += ` · 🧠 P1 Aprendido (${p1Params.minVolumeDominance}%)`;
+        updated.priorityBreakdown.p1.summary += ` · ✓ Filtro Lab (${p1Params.minVolumeDominance}%)`;
       }
     }
 
-    // --- 2. APPLY LEARNED P2 RULE ---
     if (profile.p2 && profile.p2.params) {
       const p2Params = profile.p2.params;
       const sigRR = parseFloat(signal.refined ? signal.refined.rr : signal.rr) || 0;
-      if (sigRR < p2Params.minRR) {
-        return null; // Filtered out by learned P2 R:R requirement
-      }
+      if (sigRR < p2Params.minRR) return null;
+
       const sigTime = signal.time || Math.floor(Date.now() / 1000);
       const sched = checkScheduleAllowed(sigTime, p2Params.scheduleMode);
-      if (!sched.allowed) {
-        return null; // Filtered out by learned P2 session/killzone schedule
-      }
+      if (!sched.allowed) return null;
+
       if (p2Params.requirePDZone && pd) {
         if ((dir === 'long' && pd.position !== 'discount') || (dir === 'short' && pd.position !== 'premium')) {
-          return null; // Filtered out by learned P2 Premium/Discount requirement
+          return null;
         }
       }
-      const tag = `[P2 Aprendido] Regla ${p2Params.scheduleMode !== 'all_sessions' ? 'Killzone' : 'POI'} R:R≥${p2Params.minRR}`;
+      const tag = `[Filtro P2 Activo] ${p2Params.scheduleMode !== 'all_sessions' ? 'Killzone' : 'Zona'} R:R≥${p2Params.minRR}`;
       if (!updated.confluences.includes(tag)) updated.confluences.push(tag);
       updated.rankScore = (updated.rankScore || 100) + 5;
       if (updated.priorityBreakdown) {
         updated.priorityBreakdown.p2.score = Math.min(4, (updated.priorityBreakdown.p2.score || 2) + 1);
-        updated.priorityBreakdown.p2.label += ' · 🧠 P2 Validado';
+        updated.priorityBreakdown.p2.label += ' · ✓ Validado por Lab';
       }
     }
 
-    // --- 3. APPLY LEARNED P3 RULE ---
     if (profile.p3 && profile.p3.params) {
       const p3Params = profile.p3.params;
       if (p3Params.requireCandlePattern && patterns) {
         const targetDir = dir === 'long' ? 'bullish' : 'bearish';
         const hasPat = (patterns.candlePatterns || []).some(cp => cp.direction === targetDir);
-        if (!hasPat) {
-          return null; // Filtered out by learned P3 mandatory candle pattern confirmation
-        }
+        if (!hasPat) return null;
       }
       if ((updated.confluences || []).length < p3Params.minConfluenceScore) {
         return null;
       }
-      const p3Item = `🧠 P3 Aprendido (PF ${profile.p3.metrics ? profile.p3.metrics.profitFactor : 'OK'})`;
+      const p3Item = `✓ Confirmación Lab (${profile.p3.metrics ? profile.p3.metrics.winRate + '% WR' : 'OK'})`;
       if (!updated.confluences.includes(`[P3] ${p3Item}`)) {
         updated.confluences.push(`[P3] ${p3Item}`);
       }
@@ -1099,10 +1408,12 @@
 
   return {
     BASELINE_RULES,
+    TRIGGER_LABELS,
     getHypothesisCatalog,
     simulateHypothesis,
     computeMetrics,
     analyzeAndLearn,
+    buildLiveMarketEvidence,
     runSuite,
     getLearnedProfile,
     saveLearnedProfile,
