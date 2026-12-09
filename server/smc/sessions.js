@@ -1,48 +1,92 @@
 /**
- * Trading Sessions / Killzones
- * Identifies active market sessions and killzones where institutional activity peaks
- * 
- * Sessions (UTC):
- * - Asian: 00:00 - 08:00
- * - London: 07:00 - 16:00
- * - New York: 12:00 - 21:00
- * 
- * Killzones (UTC) - highest probability windows:
- * - London Open KZ: 02:00 - 05:00
- * - New York Open KZ: 07:00 - 10:00
- * - London Close KZ: 10:00 - 12:00
+ * Trading Sessions / Killzones (DST-Aware)
+ * Identifies active market sessions and killzones dynamically using real IANA timezones
+ * (America/New_York & Europe/London) so winter/summer DST shifts never misalign with Santiago (America/Santiago).
+ *
+ * Sessions:
+ * - Asian:    00:00 - 08:00 UTC
+ * - London:   08:00 - 17:00 Europe/London
+ * - New York: 09:30 - 16:00 America/New_York (11:30 - 18:00 Chile in CLST/EST)
+ *
+ * Killzones:
+ * - Asia Open:    00:00 - 03:00 UTC
+ * - Asia Close:   06:00 - 08:00 UTC
+ * - London Open:  08:00 - 11:00 Europe/London
+ * - NY Open:      09:30 - 12:00 America/New_York (11:30 - 14:00 Chile in CLST/EST)
+ * - London Close: 15:00 - 17:00 Europe/London
+ * - NY Close:     15:00 - 16:00 America/New_York
  */
 
+const nyFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false
+});
+
+const ldnFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Europe/London',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false
+});
+
+function getZonedMinutes(formatter, date) {
+  const parts = formatter.formatToParts(date);
+  let hour = 0;
+  let minute = 0;
+  for (const p of parts) {
+    if (p.type === 'hour') hour = parseInt(p.value, 10) % 24;
+    if (p.type === 'minute') minute = parseInt(p.value, 10);
+  }
+  return hour * 60 + minute;
+}
+
 const SESSIONS = {
-  asian: { start: 0, end: 8, label: 'Asia', color: 'rgba(156, 39, 176, 0.08)' },
-  london: { start: 7, end: 16, label: 'Londres', color: 'rgba(33, 150, 243, 0.08)' },
-  newYork: { start: 12, end: 21, label: 'New York', color: 'rgba(255, 152, 0, 0.08)' }
+  asian:   { tz: 'UTC', startMin: 0,           endMin: 8 * 60,  label: 'Asia',     color: 'rgba(156, 39, 176, 0.08)' },
+  london:  { tz: 'LDN', startMin: 8 * 60,      endMin: 17 * 60, label: 'Londres',  color: 'rgba(33, 150, 243, 0.08)' },
+  newYork: { tz: 'NY',  startMin: 9 * 60 + 30, endMin: 16 * 60, label: 'New York', color: 'rgba(255, 152, 0, 0.08)' }
 };
 
 const KILLZONES = {
-  asiaOpen: { start: 0, end: 3, label: 'Asia Open', color: 'rgba(0, 188, 212, 0.15)' },
-  asiaClose: { start: 6, end: 8, label: 'Asia Close', color: 'rgba(0, 188, 212, 0.15)' },
-  londonOpen: { start: 7, end: 10, label: 'London Open', color: 'rgba(33, 150, 243, 0.15)' },
-  nyOpen: { start: 12, end: 15, label: 'NY Open', color: 'rgba(255, 152, 0, 0.15)' },
-  londonClose: { start: 15, end: 17, label: 'London Close', color: 'rgba(33, 150, 243, 0.15)' },
-  nyClose: { start: 19, end: 21, label: 'NY Close', color: 'rgba(255, 152, 0, 0.15)' }
+  asiaOpen:    { tz: 'UTC', startMin: 0,           endMin: 3 * 60,  label: 'Asia Open',    color: 'rgba(0, 188, 212, 0.15)' },
+  asiaClose:   { tz: 'UTC', startMin: 6 * 60,      endMin: 8 * 60,  label: 'Asia Close',   color: 'rgba(0, 188, 212, 0.15)' },
+  londonOpen:  { tz: 'LDN', startMin: 8 * 60,      endMin: 11 * 60, label: 'London Open',  color: 'rgba(33, 150, 243, 0.15)' },
+  nyOpen:      { tz: 'NY',  startMin: 9 * 60 + 30, endMin: 12 * 60, label: 'NY Open',      color: 'rgba(255, 152, 0, 0.15)' },
+  londonClose: { tz: 'LDN', startMin: 15 * 60,     endMin: 17 * 60, label: 'London Close', color: 'rgba(33, 150, 243, 0.15)' },
+  nyClose:     { tz: 'NY',  startMin: 15 * 60,     endMin: 16 * 60, label: 'NY Close',     color: 'rgba(255, 152, 0, 0.15)' }
 };
 
-function getCurrentSession() {
-  const now = new Date();
-  const utcHour = now.getUTCHours();
+function getMinutesByZone(date) {
+  return {
+    UTC: date.getUTCHours() * 60 + date.getUTCMinutes(),
+    LDN: getZonedMinutes(ldnFormatter, date),
+    NY:  getZonedMinutes(nyFormatter, date)
+  };
+}
+
+function isInRange(val, start, end) {
+  if (start <= end) {
+    return val >= start && val < end;
+  }
+  return val >= start || val < end;
+}
+
+function getCurrentSession(date = new Date()) {
+  const utcHour = date.getUTCHours();
+  const zoneMins = getMinutesByZone(date);
 
   const activeSessions = [];
   const activeKillzones = [];
 
   for (const [key, session] of Object.entries(SESSIONS)) {
-    if (isInRange(utcHour, session.start, session.end)) {
+    if (isInRange(zoneMins[session.tz], session.startMin, session.endMin)) {
       activeSessions.push({ id: key, ...session });
     }
   }
 
   for (const [key, kz] of Object.entries(KILLZONES)) {
-    if (isInRange(utcHour, kz.start, kz.end)) {
+    if (isInRange(zoneMins[kz.tz], kz.startMin, kz.endMin)) {
       activeKillzones.push({ id: key, ...kz });
     }
   }
@@ -59,20 +103,12 @@ function getCurrentSession() {
   };
 }
 
-function isInRange(hour, start, end) {
-  if (start <= end) {
-    return hour >= start && hour < end;
-  }
-  // Wrap around midnight
-  return hour >= start || hour < end;
-}
-
 function getSessionForTime(timestamp) {
   const date = new Date(timestamp * 1000);
-  const utcHour = date.getUTCHours();
+  const zoneMins = getMinutesByZone(date);
 
   for (const [key, kz] of Object.entries(KILLZONES)) {
-    if (isInRange(utcHour, kz.start, kz.end)) {
+    if (isInRange(zoneMins[kz.tz], kz.startMin, kz.endMin)) {
       return { inKillzone: true, killzone: key, ...kz };
     }
   }

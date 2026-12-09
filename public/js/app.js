@@ -943,43 +943,93 @@
       }
     }
 
-    // KILLZONES - Unified Open / Close format & consistent color per session (Asia, London, NY)
+    // KILLZONES - Dynamic America/New_York DST-aware schedules (matches Wall Street 09:30 NY = 11:30 CL in CLST/EST)
     if (activeToggles.kz && currentTimeframe !== '4h' && currentTimeframe !== '1d') {
       const KZ_DEFS = [
-        // Asia (Cyan #00bcd4)
-        { startUTC: 0,  endUTC: 3,  label: 'Asia Open',    color: 'rgba(0,188,212,0.06)',  borderColor: 'rgba(0,188,212,0.38)',  markerColor: '#00bcd4' },
-        { startUTC: 6,  endUTC: 8,  label: 'Asia Close',   color: 'rgba(0,188,212,0.06)',  borderColor: 'rgba(0,188,212,0.38)',  markerColor: '#00bcd4' },
-        // London (Blue #2196f3)
-        { startUTC: 7,  endUTC: 10, label: 'London Open',  color: 'rgba(33,150,243,0.06)', borderColor: 'rgba(33,150,243,0.38)', markerColor: '#2196f3' },
-        { startUTC: 15, endUTC: 17, label: 'London Close', color: 'rgba(33,150,243,0.06)', borderColor: 'rgba(33,150,243,0.38)', markerColor: '#2196f3' },
-        // New York (Orange #ff9800)
-        { startUTC: 12, endUTC: 15, label: 'NY Open',      color: 'rgba(255,152,0,0.06)',  borderColor: 'rgba(255,152,0,0.38)',  markerColor: '#ff9800' },
-        { startUTC: 19, endUTC: 21, label: 'NY Close',     color: 'rgba(255,152,0,0.06)',  borderColor: 'rgba(255,152,0,0.38)',  markerColor: '#ff9800' }
+        // Asia (Cyan #00bcd4) - UTC based (Tokyo/Asian FX window does not observe US DST)
+        { tz: 'UTC', startMin: 0,      endMin: 3 * 60,        label: 'Asia Open',    color: 'rgba(0,188,212,0.06)',  borderColor: 'rgba(0,188,212,0.38)',  markerColor: '#00bcd4' },
+        { tz: 'UTC', startMin: 6 * 60, endMin: 8 * 60,        label: 'Asia Close',   color: 'rgba(0,188,212,0.06)',  borderColor: 'rgba(0,188,212,0.38)',  markerColor: '#00bcd4' },
+        // London (Blue #2196f3) - Europe/London DST-aware (08:00-11:00 London Open, 15:00-17:00 London Close)
+        { tz: 'LDN', startMin: 8 * 60, endMin: 11 * 60,       label: 'London Open',  color: 'rgba(33,150,243,0.06)', borderColor: 'rgba(33,150,243,0.38)', markerColor: '#2196f3' },
+        { tz: 'LDN', startMin: 15 * 60, endMin: 17 * 60,      label: 'London Close', color: 'rgba(33,150,243,0.06)', borderColor: 'rgba(33,150,243,0.38)', markerColor: '#2196f3' },
+        // New York (Orange #ff9800) - America/New_York DST-aware (09:30-12:00 NY Open = 11:30-14:00 CL in summer CLST/EST; 15:00-16:00 NY Close)
+        { tz: 'NY',  startMin: 9 * 60 + 30, endMin: 12 * 60,  label: 'NY Open',      color: 'rgba(255,152,0,0.06)',  borderColor: 'rgba(255,152,0,0.38)',  markerColor: '#ff9800' },
+        { tz: 'NY',  startMin: 15 * 60,     endMin: 16 * 60,  label: 'NY Close',     color: 'rgba(255,152,0,0.06)',  borderColor: 'rgba(255,152,0,0.38)',  markerColor: '#ff9800' }
       ];
 
-      const kzWindows = [];
+      const kzNyFmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/New_York',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hour12: false
+      });
+      const kzLdnFmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Europe/London',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hour12: false
+      });
+      const kzClFmt = new Intl.DateTimeFormat('es-CL', {
+        timeZone: 'America/Santiago',
+        hour: '2-digit', minute: '2-digit', hour12: false
+      });
+
+      const extractKzMeta = (unixSec) => {
+        const d = new Date(unixSec * 1000);
+        const parseParts = (fmt) => {
+          const map = {};
+          for (const p of fmt.formatToParts(d)) {
+            if (p.type !== 'literal') map[p.type] = p.value;
+          }
+          const h = parseInt(map.hour, 10) % 24;
+          const m = parseInt(map.minute, 10);
+          return { dayKey: `${map.year}-${map.month}-${map.day}`, minOfDay: h * 60 + m };
+        };
+        const ny = parseParts(kzNyFmt);
+        const ldn = parseParts(kzLdnFmt);
+        const utcMin = d.getUTCHours() * 60 + d.getUTCMinutes();
+        const utcDayKey = d.toISOString().slice(0, 10);
+        return {
+          NY: ny,
+          LDN: ldn,
+          UTC: { dayKey: utcDayKey, minOfDay: utcMin },
+          clTime: kzClFmt.format(d)
+        };
+      };
+
       const kzScanStart = Math.max(0, candles.length - 240);
+      const candleKzMeta = new Array(candles.length);
+      for (let i = kzScanStart; i < candles.length; i++) {
+        candleKzMeta[i] = extractKzMeta(candles[i].time);
+      }
+
+      const kzWindows = [];
 
       for (let i = kzScanStart; i < candles.length - 1; i++) {
         const c = candles[i];
-        const date = new Date(c.time * 1000);
-        const utcH = date.getUTCHours();
-        const dayKey = date.toISOString().slice(0, 10);
+        const meta = candleKzMeta[i];
 
         for (const kzDef of KZ_DEFS) {
-          if (utcH >= kzDef.startUTC && utcH < kzDef.endUTC) {
-            const existing = kzWindows.find(w => w.label === kzDef.label && w.dayKey === dayKey);
+          const z = meta[kzDef.tz];
+          if (z.minOfDay >= kzDef.startMin && z.minOfDay < kzDef.endMin) {
+            const existing = kzWindows.find(w => w.label === kzDef.label && w.dayKey === z.dayKey);
             if (!existing) {
+              // Skip partial mid-window cutoffs at the very beginning of the scan buffer
+              if (i === kzScanStart && i > 0) {
+                const prevMeta = extractKzMeta(candles[i - 1].time);
+                const prevZ = prevMeta[kzDef.tz];
+                if (prevZ.dayKey === z.dayKey && prevZ.minOfDay >= kzDef.startMin && prevZ.minOfDay < kzDef.endMin) {
+                  continue;
+                }
+              }
               let startTime = c.time;
               let endTime   = c.time;
               for (let j = i; j < candles.length; j++) {
-                const d2 = new Date(candles[j].time * 1000);
-                if (d2.toISOString().slice(0, 10) !== dayKey) break;
-                if (d2.getUTCHours() < kzDef.startUTC || d2.getUTCHours() >= kzDef.endUTC) break;
+                const z2 = candleKzMeta[j][kzDef.tz];
+                if (z2.dayKey !== z.dayKey) break;
+                if (z2.minOfDay < kzDef.startMin || z2.minOfDay >= kzDef.endMin) break;
                 endTime = candles[j].time;
               }
-              if (endTime > startTime) {
-                kzWindows.push({ ...kzDef, dayKey, startTime, endTime });
+              if (endTime >= startTime) {
+                kzWindows.push({ ...kzDef, dayKey: z.dayKey, startTime, endTime, clStartLabel: meta.clTime });
               }
             }
           }
@@ -992,40 +1042,42 @@
       const pad   = (pHigh - pLow) * 0.05;
 
       for (const w of kzWindows.slice(-18)) {
-        const kzSeries = chart.addLineSeries({
-          color: w.borderColor,
-          lineWidth: 1,
-          lineStyle: 2,
-          priceLineVisible: false,
-          lastValueVisible: false,
-          crosshairMarkerVisible: false
-        });
-        kzSeries.setData([
-          { time: w.startTime, value: pHigh + pad },
-          { time: w.endTime,   value: pHigh + pad }
-        ]);
-        drawnObjects.kz.push(kzSeries);
+        if (w.endTime > w.startTime) {
+          const kzSeries = chart.addLineSeries({
+            color: w.borderColor,
+            lineWidth: 1,
+            lineStyle: 2,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false
+          });
+          kzSeries.setData([
+            { time: w.startTime, value: pHigh + pad },
+            { time: w.endTime,   value: pHigh + pad }
+          ]);
+          drawnObjects.kz.push(kzSeries);
 
-        const kzSeriesBot = chart.addLineSeries({
-          color: w.borderColor,
-          lineWidth: 1,
-          lineStyle: 2,
-          priceLineVisible: false,
-          lastValueVisible: false,
-          crosshairMarkerVisible: false
-        });
-        kzSeriesBot.setData([
-          { time: w.startTime, value: pLow - pad },
-          { time: w.endTime,   value: pLow - pad }
-        ]);
-        drawnObjects.kz.push(kzSeriesBot);
+          const kzSeriesBot = chart.addLineSeries({
+            color: w.borderColor,
+            lineWidth: 1,
+            lineStyle: 2,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false
+          });
+          kzSeriesBot.setData([
+            { time: w.startTime, value: pLow - pad },
+            { time: w.endTime,   value: pLow - pad }
+          ]);
+          drawnObjects.kz.push(kzSeriesBot);
+        }
 
         smcMarkers.push({
           time: w.startTime,
           position: 'aboveBar',
           color: w.markerColor,
           shape: 'square',
-          text: `⏰ ${w.label}`
+          text: `⏰ ${w.label} (${w.clStartLabel} CL)`
         });
       }
     }

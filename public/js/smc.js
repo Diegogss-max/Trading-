@@ -1267,22 +1267,45 @@ const SMC = (function () {
     return unique.sort((a, b) => (order[b.confidence] || 0) - (order[a.confidence] || 0));
   }
 
-  // ===== SESSIONS =====
+  // ===== SESSIONS (DST-Aware for America/New_York & Europe/London) =====
+  const _nySessionFmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    hour: '2-digit', minute: '2-digit', hour12: false
+  });
+  const _ldnSessionFmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Europe/London',
+    hour: '2-digit', minute: '2-digit', hour12: false
+  });
+
+  function _getZonedMinOfDay(fmt, dateObj) {
+    const parts = fmt.formatToParts(dateObj);
+    let h = 0, m = 0;
+    for (const p of parts) {
+      if (p.type === 'hour') h = parseInt(p.value, 10) % 24;
+      if (p.type === 'minute') m = parseInt(p.value, 10);
+    }
+    return h * 60 + m;
+  }
+
   function getCurrentSession() {
-    const h = new Date().getUTCHours();
+    const now = new Date();
+    const utcMin = now.getUTCHours() * 60 + now.getUTCMinutes();
+    const ldnMin = _getZonedMinOfDay(_ldnSessionFmt, now);
+    const nyMin  = _getZonedMinOfDay(_nySessionFmt, now);
+
     const sessions = [];
-    if (h >= 0 && h < 8) sessions.push('Asia');
-    if (h >= 7 && h < 16) sessions.push('Londres');
-    if (h >= 12 && h < 21) sessions.push('New York');
+    if (utcMin >= 0 && utcMin < 8 * 60) sessions.push('Asia');
+    if (ldnMin >= 8 * 60 && ldnMin < 17 * 60) sessions.push('Londres');
+    if (nyMin >= 9 * 60 + 30 && nyMin < 16 * 60) sessions.push('New York');
 
     let kz = null;
     let isKZ = false;
-    if (h >= 0 && h < 3) { kz = 'Asia Open'; isKZ = true; }
-    else if (h >= 6 && h < 8) { kz = 'Asia Close'; isKZ = true; }
-    else if (h >= 7 && h < 10) { kz = 'London Open'; isKZ = true; }
-    else if (h >= 12 && h < 15) { kz = 'NY Open'; isKZ = true; }
-    else if (h >= 15 && h < 17) { kz = 'London Close'; isKZ = true; }
-    else if (h >= 19 && h < 21) { kz = 'NY Close'; isKZ = true; }
+    if (utcMin >= 0 && utcMin < 3 * 60) { kz = 'Asia Open'; isKZ = true; }
+    else if (utcMin >= 6 * 60 && utcMin < 8 * 60) { kz = 'Asia Close'; isKZ = true; }
+    else if (ldnMin >= 8 * 60 && ldnMin < 11 * 60) { kz = 'London Open'; isKZ = true; }
+    else if (nyMin >= 9 * 60 + 30 && nyMin < 12 * 60) { kz = 'NY Open'; isKZ = true; }
+    else if (ldnMin >= 15 * 60 && ldnMin < 17 * 60) { kz = 'London Close'; isKZ = true; }
+    else if (nyMin >= 15 * 60 && nyMin < 16 * 60) { kz = 'NY Close'; isKZ = true; }
 
     return {
       sessionLabel: sessions.join(' / ') || 'Off-hours',
@@ -1396,6 +1419,31 @@ const SMC = (function () {
     return { hours: ny.getHours(), minutes: ny.getMinutes(), full: ny };
   }
 
+  const _clSessionFmt = new Intl.DateTimeFormat('es-CL', {
+    timeZone: 'America/Santiago',
+    hour: '2-digit', minute: '2-digit', hour12: false
+  });
+
+  function _nyHourMinToChileStr(nyH, nyM) {
+    // Compute today's offset difference between America/New_York and America/Santiago
+    const now = new Date();
+    const nyMinNow = _getZonedMinOfDay(_nySessionFmt, now);
+    const clParts = _clSessionFmt.formatToParts(now);
+    let clH = 0, clM = 0;
+    for (const p of clParts) {
+      if (p.type === 'hour') clH = parseInt(p.value, 10) % 24;
+      if (p.type === 'minute') clM = parseInt(p.value, 10);
+    }
+    const clMinNow = clH * 60 + clM;
+    let diff = clMinNow - nyMinNow;
+    if (diff < -720) diff += 1440;
+    if (diff > 720) diff -= 1440;
+    const targetCl = ((nyH * 60 + nyM + diff) % 1440 + 1440) % 1440;
+    const outH = String(Math.floor(targetCl / 60)).padStart(2, '0');
+    const outM = String(targetCl % 60).padStart(2, '0');
+    return `${outH}:${outM}`;
+  }
+
   function getICTKillzone() {
     const { hours, minutes } = getNYTime();
     const timeDecimal = hours + minutes / 60;
@@ -1404,16 +1452,16 @@ const SMC = (function () {
     let isActive = false;
 
     if (timeDecimal >= 20 || timeDecimal < 2) {
-      killzone = 'Asian KZ (20:00-02:00 NY)';
+      killzone = `Asian KZ (${_nyHourMinToChileStr(20, 0)}-${_nyHourMinToChileStr(2, 0)} CL)`;
       isActive = true;
     } else if (timeDecimal >= 2 && timeDecimal < 5) {
-      killzone = 'London Open KZ (02:00-05:00 NY)';
+      killzone = `London Open KZ (${_nyHourMinToChileStr(2, 0)}-${_nyHourMinToChileStr(5, 0)} CL)`;
       isActive = true;
     } else if (timeDecimal >= 10 && timeDecimal < 11) {
-      killzone = 'Silver Bullet AM (10:00-11:00 NY)';
+      killzone = `Silver Bullet AM (${_nyHourMinToChileStr(10, 0)}-${_nyHourMinToChileStr(11, 0)} CL)`;
       isActive = true;
-    } else if (timeDecimal >= 8.5 && timeDecimal < 11) {
-      killzone = 'NY Open KZ (08:30-11:00 NY)';
+    } else if (timeDecimal >= 9.5 && timeDecimal < 12) {
+      killzone = `NY Open KZ (${_nyHourMinToChileStr(9, 30)}-${_nyHourMinToChileStr(12, 0)} CL)`;
       isActive = true;
     }
 
@@ -1759,9 +1807,9 @@ const SMC = (function () {
     const t = hours + minutes / 60;
     if (t >= 20 || t < 2) return 'Asian KZ Activa';
     if (t >= 2 && t < 5) return 'London Open Activa';
-    if (t >= 5 && t < 8.5) return 'NY Open en ' + Math.floor((8.5 - t) * 60) + 'min';
-    if (t >= 8.5 && t < 11) return 'NY Open Activa';
-    if (t >= 11 && t < 20) return 'Asian KZ en ' + Math.floor((20 - t) * 60) + 'min';
+    if (t >= 5 && t < 9.5) return 'NY Open en ' + Math.floor((9.5 - t) * 60) + 'min';
+    if (t >= 9.5 && t < 12) return 'NY Open Activa';
+    if (t >= 12 && t < 20) return 'Asian KZ en ' + Math.floor((20 - t) * 60) + 'min';
     return '';
   }
 
