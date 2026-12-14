@@ -257,7 +257,10 @@
         <div class="hub-tab-pane active" data-hub-pane="signals">
           <!-- Recommended Signals with Strategy & Confluence Filter -->
           <div class="panel-section">
-            <h3>🎯 Señales Recomendadas</h3>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+              <h3 style="margin-bottom:0;">🎯 Señales Recomendadas</h3>
+              <button type="button" class="btn-mini-action" id="testSignalPreviewBtn" onclick="triggerDemoSignal(event)" title="Genera una señal de prueba (y la envía a Telegram si está activo) para previsualizar el formato P1/P2/P3">🧪 Señal Prueba</button>
+            </div>
             <div>
               <div class="signals-header-wrapper" style="margin-bottom:8px;">
                 <div class="confluence-filter-group" id="strategyFilterGroup" title="Filtrar por estrategia">

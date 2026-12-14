@@ -197,6 +197,123 @@ const ORB = (function () {
   }
 
   /**
+   * Measures average candle size (range & body) from an ORB breakout bar onwards,
+   * comparing post-breakout displacement vs the pre-breakout 20-candle baseline
+   * and distinguishing directional impulse candles vs healthy pullback candles.
+   */
+  function analyzePostBreakoutCandleMetrics(candles, breakout, session, upToTime = Infinity, tfLabel = '5m') {
+    const closed = getClosedCandles(candles);
+    if (!closed || closed.length < 5 || !breakout) return null;
+
+    let brkIdx = -1;
+    for (let i = 0; i < closed.length; i++) {
+      if (closed[i].time >= breakout.time) {
+        brkIdx = i;
+        break;
+      }
+    }
+    if (brkIdx === -1) return null;
+
+    const preBaselineAvg = Math.max(getAvgRange(closed, brkIdx, 20), 1e-6);
+    const capTime = Math.min(upToTime, session.sessionEndTime || Infinity);
+
+    let count = 0;
+    let totalRange = 0;
+    let totalBody = 0;
+    let dirCount = 0;
+    let dirRangeSum = 0;
+    let dirBodySum = 0;
+    let counterCount = 0;
+    let counterRangeSum = 0;
+
+    for (let i = brkIdx; i < closed.length; i++) {
+      const c = closed[i];
+      if (c.time > capTime) break;
+      if (count >= 24) break;
+
+      const rng = Math.max(c.high - c.low, 0);
+      const body = Math.abs(c.close - c.open);
+      totalRange += rng;
+      totalBody += body;
+      count++;
+
+      const inDir = breakout.direction === 'long' ? c.close >= c.open : c.close <= c.open;
+      if (inDir) {
+        dirCount++;
+        dirRangeSum += rng;
+        dirBodySum += body;
+      } else {
+        counterCount++;
+        counterRangeSum += rng;
+      }
+    }
+
+    if (count === 0) return null;
+
+    const avgRange = totalRange / count;
+    const avgBody = totalBody / count;
+    const expansionRatio = avgRange / preBaselineAvg;
+    const bodyEfficiency = totalRange > 0 ? Math.round((totalBody / totalRange) * 100) : 0;
+
+    const dirAvgRange = dirCount > 0 ? dirRangeSum / dirCount : avgRange;
+    const dirExpansionRatio = dirAvgRange / preBaselineAvg;
+    const dirBodyEfficiency = dirRangeSum > 0 ? Math.round((dirBodySum / dirRangeSum) * 100) : bodyEfficiency;
+    const counterAvgRange = counterCount > 0 ? counterRangeSum / counterCount : 0;
+    const impulseDominance = counterAvgRange > 0 ? dirAvgRange / counterAvgRange : (dirCount > 0 ? 2.0 : 1.0);
+
+    let regime = 'normal';
+    let label = 'Normal';
+    let p2Delta = 0;
+    let p3Bonus = 0;
+
+    if (
+      (expansionRatio >= 1.22 && bodyEfficiency >= 50) ||
+      (dirExpansionRatio >= 1.28 && dirBodyEfficiency >= 55 && impulseDominance >= 1.15)
+    ) {
+      regime = 'strong_expansion';
+      label = 'Expansión Fuerte';
+      p2Delta = 1;
+      p3Bonus = 1;
+    } else if (counterCount > 0 && dirExpansionRatio >= 1.0 && impulseDominance >= 1.25 && dirBodyEfficiency >= 48) {
+      regime = 'healthy_pullback';
+      label = 'Impulso Sano + Pullback Controlado';
+      p2Delta = 0;
+      p3Bonus = 1;
+    } else if (
+      (expansionRatio < 0.72 && dirExpansionRatio < 0.85) ||
+      (bodyEfficiency < 34 && impulseDominance < 0.95)
+    ) {
+      regime = 'weak_compression';
+      label = 'Compresión / Falta de Desplazamiento';
+      p2Delta = -1;
+      p3Bonus = 0;
+    }
+
+    const ratioFixed = Number(expansionRatio.toFixed(2));
+    const avgRangeFixed = Number(avgRange.toFixed(2));
+
+    return {
+      timeframe: tfLabel,
+      candleCount: count,
+      avgRange: avgRangeFixed,
+      avgBody: Number(avgBody.toFixed(2)),
+      preBaselineAvg: Number(preBaselineAvg.toFixed(2)),
+      expansionRatio: ratioFixed,
+      bodyEfficiency,
+      dirCount,
+      counterCount,
+      dirAvgRange: Number(dirAvgRange.toFixed(2)),
+      dirExpansionRatio: Number(dirExpansionRatio.toFixed(2)),
+      impulseDominance: Number(impulseDominance.toFixed(2)),
+      regime,
+      label,
+      p2Delta,
+      p3Bonus,
+      summaryText: `Velas post-ORB (${count}v ${tfLabel}): Prom. $${avgRangeFixed} (${ratioFixed}x ATR · Cuerpo ${bodyEfficiency}%) — ${label}`
+    };
+  }
+
+  /**
    * Priority 1 Evaluator: 1,000-candle Macro Trend + Predominant Volume
    */
   function evaluatePriority1Context(direction, macroContext) {
@@ -709,13 +826,26 @@ const ORB = (function () {
   /**
    * Build full Priority-Ranked ORB Signals (P1 > P2 > P3)
    */
-  function buildSignalFromEntry(entry, session, patterns15m, smcContext) {
+  function buildSignalFromEntry(entry, session, patterns15m, smcContext, macroContext) {
     const p1 = entry.p1;
+    const macro = macroContext || {};
     const isRetest = entry.triggerMode === 'retest_1m';
-    const p2Score = isRetest ? 4 : 3;
-    const p2Label = isRetest
+    const baseP2Score = isRetest ? 4 : 3;
+    const baseP2Label = isRetest
       ? 'ORB 15m + Ruptura 5m + Retest 1m confirmado'
       : 'ORB 15m + Ruptura 5m + Continuación 1m';
+
+    const postStats = entry.postBreakoutStats || null;
+    const p2Delta = postStats ? postStats.p2Delta : 0;
+    const p2Score = Math.max(1, Math.min(4, baseP2Score + p2Delta));
+    const p2Items = [baseP2Label];
+    if (postStats) {
+      const icon = postStats.regime === 'strong_expansion' ? '⚡' : postStats.regime === 'weak_compression' ? '⚠️' : '📏';
+      p2Items.push(`${icon} ${postStats.summaryText}`);
+    }
+    const p2Label = postStats
+      ? `${baseP2Label} · Prom. velas $${postStats.avgRange} (${postStats.expansionRatio}x · ${postStats.label})`
+      : baseP2Label;
 
     const secPatterns = (typeof SMC !== 'undefined' && SMC.getSecondaryPatternConfluence)
       ? SMC.getSecondaryPatternConfluence(patterns15m, entry.direction)
@@ -723,21 +853,29 @@ const ORB = (function () {
     const smcSynergy = evaluateSMCSynergy(entry.direction, entry.entry, smcContext);
 
     const p3Items = [...smcSynergy.items, ...secPatterns.labels];
-    const p3Score = Math.min(4, secPatterns.bonusScore + smcSynergy.bonusScore);
+    if (postStats && postStats.regime === 'healthy_pullback') {
+      p3Items.push(`ORB Micro: Impulso ${postStats.impulseDominance}x mayor que velas de retroceso`);
+    }
+    const p3Score = Math.min(4, secPatterns.bonusScore + smcSynergy.bonusScore + (postStats ? postStats.p3Bonus : 0));
 
-    // Priority composite rank: P1 (100/50/0) + P2*10 (30-40) + P3 (0-4)
+    // Priority composite rank: P1 (100/50/0) + P2*10 (10-40) + P3 (0-4)
     const rankScore = p1.weight + p2Score * 10 + p3Score;
 
     let confidence = 'low';
-    if (p1.status === 'aligned' && (p2Score + p3Score >= 5)) {
+    if (p1.status === 'aligned' && (p2Score + p3Score >= 5) && (!postStats || postStats.regime !== 'weak_compression')) {
       confidence = 'high';
     } else if (p1.status === 'aligned' || (p1.status === 'partial' && p2Score + p3Score >= 5)) {
       confidence = 'medium';
     }
 
+    const p1Items = [
+      `Tendencia Macro 1.000v: ${p1.primaryTrend === 'bullish' ? 'Alcista' : p1.primaryTrend === 'bearish' ? 'Bajista' : 'Neutral'} (${p1.badge})`,
+      `Flujo de Volumen: ${p1.volumeBias === 'bullish' ? `Comprador (${macro.buyPercent || '50.0'}%)` : p1.volumeBias === 'bearish' ? `Vendedor (${macro.sellPercent || '50.0'}%)` : 'Equilibrado'}`
+    ];
+
     const confluences = [
-      `[P1] ${p1.badge}`,
-      `[P2] ${p2Label}`,
+      ...p1Items.map(item => `[P1] ${item}`),
+      ...p2Items.map(item => `[P2] ${item}`),
       ...p3Items.map(item => `[P3] ${item}`)
     ];
 
@@ -748,6 +886,7 @@ const ORB = (function () {
 
     const reason =
       `[ORB] ${dirLabel}: Ruptura confirmada en 5m de ${levelBroken} + Ejecución 1m (${isRetest ? 'Retest' : 'Continuación'}). ` +
+      (postStats ? `${postStats.summaryText}. ` : '') +
       `Prioridad 1: ${p1.summary}. ` +
       (p3Items.length > 0 ? `Confluencias P3: ${p3Items.join(' • ')}.` : 'Sin confluencias P3 adicionales.');
 
@@ -761,8 +900,8 @@ const ORB = (function () {
       confidence,
       rankScore,
       priorityBreakdown: {
-        p1,
-        p2: { strategy: 'ORB', score: p2Score, label: p2Label },
+        p1: { ...p1, items: p1Items },
+        p2: { strategy: 'ORB', score: p2Score, label: p2Label, items: p2Items, postBreakoutStats: postStats },
         p3: { score: p3Score, items: p3Items }
       },
       confluences,
@@ -774,7 +913,9 @@ const ORB = (function () {
         orbHigh: session.orbHigh,
         orbLow: session.orbLow,
         breakout5mTime: entry.breakout5mTime,
-        triggerMode: entry.triggerMode
+        triggerMode: entry.triggerMode,
+        postBreakoutStats: postStats,
+        postBreakoutStats1m: entry.postBreakoutStats1m || null
       }
     };
   }
@@ -819,9 +960,16 @@ const ORB = (function () {
 
       for (const brk of session.breakouts5m) {
         brk.p1 = evaluatePriority1Context(brk.direction, macroContext);
+        brk.postBreakoutStats = analyzePostBreakoutCandleMetrics(candles5m || [], brk, session, Infinity, '5m');
+        brk.postBreakoutStats1m = analyzePostBreakoutCandleMetrics(candles1m || [], brk, session, Infinity, '1m');
       }
       for (const ent of session.entries1m) {
-        ent.fullSignal = buildSignalFromEntry(ent, session, patterns15m, smcContext);
+        const parentBrk = session.breakouts5m.find(b => b.time === ent.breakout5mTime) || session.breakouts5m[session.breakouts5m.length - 1];
+        if (parentBrk) {
+          ent.postBreakoutStats = analyzePostBreakoutCandleMetrics(candles5m || [], parentBrk, session, ent.time + 300, '5m') || parentBrk.postBreakoutStats;
+          ent.postBreakoutStats1m = analyzePostBreakoutCandleMetrics(candles1m || [], parentBrk, session, ent.time, '1m');
+        }
+        ent.fullSignal = buildSignalFromEntry(ent, session, patterns15m, smcContext, macroContext);
       }
     }
 
@@ -893,6 +1041,7 @@ const ORB = (function () {
     updateConfig,
     analyze,
     evaluatePriority1Context,
+    analyzePostBreakoutCandleMetrics,
     snapTimeToCandles
   };
 })();

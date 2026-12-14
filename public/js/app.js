@@ -776,11 +776,21 @@
           b => !b.invalidated && b.direction === enriched.type
         );
         if (alignedOrbBrk) {
-          enriched.confluences = [...(enriched.confluences || []), 'ORB: Ruptura 5m a favor'];
-          enriched.rankScore = (enriched.rankScore || 120) + 2;
+          const postStats = alignedOrbBrk.postBreakoutStats;
+          let orbSynergyLine = 'Sinergia ORB: Ruptura 5m confirmada a favor';
+          let bonusPts = 1;
+          if (postStats) {
+            orbSynergyLine = `Sinergia ORB 5m a favor · Velas post-ORB $${postStats.avgRange} (${postStats.expansionRatio}x · ${postStats.label})`;
+            if (postStats.regime === 'strong_expansion') bonusPts = 2;
+            else if (postStats.regime === 'weak_compression') bonusPts = 0;
+          }
+          enriched.confluences = [...(enriched.confluences || []), `[P3] ${orbSynergyLine}`];
+          enriched.rankScore = (enriched.rankScore || 120) + bonusPts;
           if (enriched.priorityBreakdown && enriched.priorityBreakdown.p3) {
-            enriched.priorityBreakdown.p3.items.push('Sinergia ORB 5m a favor');
-            enriched.priorityBreakdown.p3.score = Math.min(4, enriched.priorityBreakdown.p3.score + 2);
+            if (!enriched.priorityBreakdown.p3.items.includes(orbSynergyLine)) {
+              enriched.priorityBreakdown.p3.items.push(orbSynergyLine);
+            }
+            enriched.priorityBreakdown.p3.score = Math.min(4, enriched.priorityBreakdown.p3.score + bonusPts);
           }
         }
       }
@@ -1330,6 +1340,49 @@
       }
     }
 
+    // Post-ORB Breakout Candle Size Meter (5m & 1m real-time expansion/compression readout)
+    let candleMeterHtml = '';
+    const postStats5m = activeBrk && activeBrk.postBreakoutStats ? activeBrk.postBreakoutStats : null;
+    const postStats1m = activeBrk && activeBrk.postBreakoutStats1m ? activeBrk.postBreakoutStats1m : null;
+    if (activeBrk && !activeBrk.invalidated && postStats5m) {
+      const reg = postStats5m.regime || 'normal';
+      const icon = reg === 'strong_expansion' ? '⚡' : reg === 'healthy_pullback' ? '✓' : reg === 'weak_compression' ? '⚠️' : '📏';
+      const p2ImpactTxt = postStats5m.p2Delta > 0
+        ? '+1 P2 (Fuerza)'
+        : postStats5m.p2Delta < 0
+        ? '-1 P2 (Riesgo Fakeout)'
+        : postStats5m.p3Bonus > 0
+        ? '+1 P3 (Pullback Sano)'
+        : 'P2 Neutro';
+      const micro1mNote = postStats1m
+        ? `<div style="font-size:9.5px;color:var(--text-muted);margin-top:2px;">Micro 1m (${postStats1m.candleCount}v): Prom. <b>$${fp(postStats1m.avgRange)}</b> (${postStats1m.expansionRatio}x · Cuerpo ${postStats1m.bodyEfficiency}%)</div>`
+        : '';
+
+      candleMeterHtml = `
+        <div class="orb-candle-meter ${reg}">
+          <div class="orb-meter-top">
+            <span class="orb-meter-title">${icon} Velas Post-Ruptura (${postStats5m.candleCount}v 5m)</span>
+            <span class="orb-meter-badge ${reg}">${postStats5m.label} · ${p2ImpactTxt}</span>
+          </div>
+          <div class="orb-meter-stats">
+            <div class="orb-meter-stat">
+              <span>Prom. Rango</span>
+              <b>$${fp(postStats5m.avgRange)}</b>
+            </div>
+            <div class="orb-meter-stat">
+              <span>vs Previo (20v)</span>
+              <b style="color:${postStats5m.expansionRatio >= 1.2 ? '#00e5ff' : postStats5m.expansionRatio < 0.75 ? '#ffd740' : 'var(--text-primary)'};">${postStats5m.expansionRatio}x ATR</b>
+            </div>
+            <div class="orb-meter-stat">
+              <span>Cuerpo Real</span>
+              <b>$${fp(postStats5m.avgBody)} (${postStats5m.bodyEfficiency}%)</b>
+            </div>
+          </div>
+          ${micro1mNote}
+        </div>
+      `;
+    }
+
     card.innerHTML = `
       <div class="orb-header-row">
         <span class="orb-date-badge">${sess.dayKey} ${sess.isWeekend ? '· 24/7' : '· NY'}</span>
@@ -1354,6 +1407,7 @@
         <div class="orb-step-item"><span>2. Confirmación 5m:</span>${step2Html}</div>
         <div class="orb-step-item"><span>3. Ejecución 1m:</span>${step3Html}</div>
       </div>
+      ${candleMeterHtml}
       <div class="orb-p1-banner ${p1Class}">${p1Text}</div>
     `;
   }
@@ -1416,29 +1470,152 @@
     rotateTicker();
   }
 
+  /**
+   * Normalizes and extracts clean line-by-line P1, P2, P3 confluences from any signal
+   * (supports both structured priorityBreakdown.items and legacy cached localStorage signals).
+   */
+  function extractOrderedSignalConfluences(s) {
+    const pb = s.priorityBreakdown || {};
+    const p1Status = pb.p1 && pb.p1.status ? pb.p1.status : 'aligned';
+    const stripTag = (txt) => String(txt || '')
+      .replace(/^(\s*⚠️\s*)?\[(P1|P2|P3)[^\]]*\]\s*/i, '$1')
+      .replace(/^\[Filtro\s+P[123]\s+Activo\]\s*/i, '✓ Filtro Lab: ')
+      .trim();
+
+    let p1Lines = Array.isArray(pb.p1 && pb.p1.items) && pb.p1.items.length > 0
+      ? pb.p1.items.map(stripTag).filter(Boolean)
+      : [];
+    let p2Lines = Array.isArray(pb.p2 && pb.p2.items) && pb.p2.items.length > 0
+      ? pb.p2.items.map(stripTag).filter(Boolean)
+      : [];
+    let p3Lines = Array.isArray(pb.p3 && pb.p3.items) && pb.p3.items.length > 0
+      ? pb.p3.items.map(stripTag).filter(Boolean)
+      : [];
+
+    // Fallback parsing if signal came from older cached storage without structured items
+    const rawConf = Array.isArray(s.confluences) ? s.confluences : [];
+    if (p1Lines.length === 0) {
+      for (const c of rawConf) {
+        if (/\[P1/i.test(c) || /^Tendencia\s/i.test(c) || /^Vol(\.|umen)\s(Comprador|Vendedor)/i.test(c)) {
+          const cl = stripTag(c);
+          if (cl && !p1Lines.includes(cl)) p1Lines.push(cl);
+        }
+      }
+      if (p1Lines.length === 0 && pb.p1 && pb.p1.summary) {
+        p1Lines = pb.p1.summary.split(/\s*\+\s*|\s*·\s*/).map(x => x.trim()).filter(Boolean);
+      }
+    }
+
+    if (p2Lines.length === 0) {
+      if (pb.p2 && pb.p2.label) {
+        p2Lines.push(...pb.p2.label.split(/\s*·\s*/).map(x => x.trim()).filter(Boolean));
+      }
+      for (const c of rawConf) {
+        if (/\[P2/i.test(c) || (!/\[P1|\[P3/i.test(c) && !/^Tendencia\s|^Vol(\.|umen)\s(Comprador|Vendedor)/i.test(c))) {
+          const cl = stripTag(c);
+          if (cl && !p2Lines.includes(cl) && !p3Lines.includes(cl) && !p1Lines.includes(cl)) {
+            p2Lines.push(cl);
+          }
+        }
+      }
+      if (p2Lines.length === 0) {
+        p2Lines.push(s.strategy === 'ORB' ? 'Ruptura ORB 5m + Gatillo 1m confirmado' : 'Gatillo Institucional SMC / ICT');
+      }
+    }
+
+    if (p3Lines.length === 0) {
+      for (const c of rawConf) {
+        if (/\[P3/i.test(c)) {
+          const cl = stripTag(c);
+          if (cl && !p3Lines.includes(cl)) p3Lines.push(cl);
+        }
+      }
+    }
+
+    // Add LTF Refined Entry confirmation as a P2 line if present
+    if (s.refined && s.refined.confirmation) {
+      const refLine = `Refinamiento LTF: ${s.refined.confirmation.type.toUpperCase()} confirmado (SL -${s.refined.improvement.slReductionPercent}%)`;
+      if (!p2Lines.includes(refLine)) p2Lines.push(refLine);
+    }
+
+    const dedupArr = (arr) => [...new Set(arr.filter(Boolean))];
+    p1Lines = dedupArr(p1Lines);
+    p2Lines = dedupArr(p2Lines);
+    p3Lines = dedupArr(p3Lines);
+
+    return {
+      p1Status,
+      p1Weight: pb.p1 && typeof pb.p1.weight === 'number' ? pb.p1.weight : (p1Status === 'aligned' ? 100 : p1Status === 'partial' ? 50 : 0),
+      p2Score: pb.p2 && typeof pb.p2.score === 'number' ? pb.p2.score : 3,
+      p3Score: pb.p3 && typeof pb.p3.score === 'number' ? pb.p3.score : p3Lines.length,
+      p1Lines,
+      p2Lines,
+      p3Lines,
+      totalLines: p1Lines.length + p2Lines.length + p3Lines.length
+    };
+  }
+
   function renderPriorityStackHtml(s) {
-    const pb = s.priorityBreakdown;
-    if (!pb) return '';
-    const p1Status = pb.p1 ? pb.p1.status : 'aligned';
-    const p1Summary = pb.p1 ? pb.p1.summary : 'Filtro Macro verificado';
-    const p2Label = pb.p2 ? pb.p2.label : (s.strategy === 'ORB' ? 'Ruptura ORB 5m + Gatillo 1m' : 'POI SMC / ICT');
-    const p3Items = pb.p3 && pb.p3.items && pb.p3.items.length > 0
-      ? pb.p3.items.join(' · ')
-      : 'Sin confluencias secundarias extra';
+    const info = extractOrderedSignalConfluences(s);
+    const p1StatusLabel = info.p1Status === 'aligned'
+      ? 'A FAVOR'
+      : info.p1Status === 'partial'
+      ? 'MIXTO'
+      : 'CONTRA';
+
+    const renderLine = (tierClass, tierCode, text) => {
+      const isWarn = text.includes('⚠️') || text.toLowerCase().includes('compresión') || text.toLowerCase().includes('contra');
+      const bullet = isWarn ? '⚠' : '✓';
+      return `
+        <div class="conf-line-item ${isWarn ? 'is-warn' : ''}">
+          <span class="conf-tier-pill ${tierClass}">${tierCode}</span>
+          <span class="conf-line-bullet">${bullet}</span>
+          <span class="conf-line-text">${text.replace(/^✓\s*|^⚠(️)?\s*/, '')}</span>
+        </div>
+      `;
+    };
+
+    const p1Html = info.p1Lines.map(line => renderLine(`p1-${info.p1Status}`, 'P1', line)).join('');
+    const p2Html = info.p2Lines.map(line => renderLine('p2', 'P2', line)).join('');
+    const p3Html = info.p3Lines.length > 0
+      ? info.p3Lines.map(line => renderLine('p3', 'P3', line)).join('')
+      : `
+        <div class="conf-line-item is-empty">
+          <span class="conf-tier-pill p3">P3</span>
+          <span class="conf-line-bullet">·</span>
+          <span class="conf-line-text">Sin confluencias secundarias adicionales</span>
+        </div>
+      `;
 
     return `
-      <div class="priority-stack">
-        <div class="priority-row">
-          <span class="priority-tag p1-${p1Status}">P1 MACRO</span>
-          <span style="color:var(--text-primary);">${p1Summary}</span>
+      <div class="ordered-confluences-box">
+        <div class="ordered-conf-header">
+          <span class="ordered-conf-title">📋 Confluencias por Prioridad (${info.totalLines})</span>
+          <span class="ordered-conf-rank" title="Puntaje Jerárquico: P1 (${info.p1Weight}) + P2 (${info.p2Score}×10) + P3 (${info.p3Score})">Score ${s.rankScore || (info.p1Weight + info.p2Score * 10 + info.p3Score)}</span>
         </div>
-        <div class="priority-row">
-          <span class="priority-tag p2">P2 SEÑAL</span>
-          <span style="color:var(--text-secondary);">${p2Label}</span>
+
+        <div class="conf-tier-section tier-p1">
+          <div class="conf-tier-heading">
+            <span class="conf-tier-label">Prioridad 1 · Contexto Macro (Obligatoria)</span>
+            <span class="conf-tier-meta p1-${info.p1Status}">${p1StatusLabel}</span>
+          </div>
+          <div class="conf-lines-list">${p1Html}</div>
         </div>
-        <div class="priority-row">
-          <span class="priority-tag p3">P3 SEC.</span>
-          <span style="color:var(--text-muted);">${p3Items}</span>
+
+        <div class="conf-tier-section tier-p2">
+          <div class="conf-tier-heading">
+            <span class="conf-tier-label">Prioridad 2 · Gatillo &amp; Fuerza de Ruptura</span>
+            <span class="conf-tier-meta p2">${info.p2Score}/4 pts</span>
+          </div>
+          <div class="conf-lines-list">${p2Html}</div>
+        </div>
+
+        <div class="conf-tier-section tier-p3">
+          <div class="conf-tier-heading">
+            <span class="conf-tier-label">Prioridad 3 · Confirmaciones Extra</span>
+            <span class="conf-tier-meta p3">+${info.p3Score} pts</span>
+          </div>
+          <div class="conf-lines-list">${p3Html}</div>
         </div>
       </div>
     `;
@@ -1499,13 +1676,15 @@
 
       sc.innerHTML = active.map(s => {
         const age = Math.floor((Date.now() - s.createdAt) / 60000);
-        const ageStr = age < 60 ? `${age}m` : `${Math.floor(age / 60)}h ${age % 60}m`;
+        const ageStr = age < 1 ? 'Ahora' : age < 60 ? `Hace ${age}m` : `Hace ${Math.floor(age / 60)}h ${age % 60}m`;
         const feasibleClass = s.feasible ? 'feasible-yes' : 'feasible-no';
         const feasibleIcon = s.feasible ? '✅' : '⛔';
         const strat = (s.strategy || 'SMC').toUpperCase();
         const stratBadge = strat === 'ORB'
           ? '<span class="signal-strategy-badge orb">ORB 15m▸5m▸1m</span>'
           : '<span class="signal-strategy-badge smc">SMC / ICT</span>';
+        const confLevel = (s.confidence || 'medium').toLowerCase();
+        const confLabelEs = confLevel === 'high' ? 'ALTA' : confLevel === 'medium' ? 'MEDIA' : 'BAJA';
 
         // Calculate visual progress to TP vs SL (supports both LONG and SHORT)
         let progressPct = 50;
@@ -1535,56 +1714,74 @@
         }
 
         return `
-          <div class="signal-card ${s.type}">
+          <div class="signal-card structured-signal-card ${s.type}">
+            <!-- 1. Top Header: Direction + Strategy + Confidence & Age -->
             <div class="signal-header">
-              <div style="display:flex;align-items:center;gap:6px;">
+              <div class="signal-header-left">
                 <span class="signal-type ${s.type}">${s.type === 'long' ? '↑ LONG' : '↓ SHORT'}</span>
                 ${stratBadge}
+                ${s.isDemo ? '<span class="signal-demo-pill">🧪 DEMO</span>' : ''}
               </div>
-              <span class="signal-confidence ${s.confidence}">${s.confidence}</span>
-            </div>
-            <div class="signal-details">
-              <div class="signal-detail"><span class="signal-detail-label">Entrada</span><span class="signal-detail-value">${fp(s.entry)}</span></div>
-              <div class="signal-detail"><span class="signal-detail-label">SL</span><span class="signal-detail-value" style="color:#ef5350">${fp(s.sl)}</span></div>
-              <div class="signal-detail"><span class="signal-detail-label">TP</span><span class="signal-detail-value" style="color:#26a69a">${fp(s.tp)}</span></div>
-            </div>
-            <div class="signal-details">
-              <div class="signal-detail"><span class="signal-detail-label">R:R</span><span class="signal-detail-value">1:${s.rr}</span></div>
-              <div class="signal-detail"><span class="signal-detail-label">TF</span><span class="signal-detail-value">${s.timeframe}</span></div>
-              <div class="signal-detail"><span class="signal-detail-label">Hace</span><span class="signal-detail-value">${ageStr}</span></div>
+              <div class="signal-header-right">
+                <span class="signal-age-pill">${s.timeframe} · ${ageStr}</span>
+                <span class="signal-confidence ${confLevel}">${confLabelEs}</span>
+                ${s.isDemo ? `<button type="button" class="btn-dismiss-demo" onclick="dismissDemoSignal('${s.id}')" title="Quitar señal de prueba">✕</button>` : ''}
+              </div>
             </div>
 
+            <!-- 2. Clean 4-Column Trade Levels Strip (Entrada | SL | TP | R:R) -->
+            <div class="signal-levels-strip">
+              <div class="sig-lvl-cell">
+                <span class="sig-lvl-label">Entrada</span>
+                <span class="sig-lvl-val">$${fp(s.entry)}</span>
+              </div>
+              <div class="sig-lvl-cell">
+                <span class="sig-lvl-label">Stop Loss</span>
+                <span class="sig-lvl-val sl">$${fp(s.sl)}</span>
+              </div>
+              <div class="sig-lvl-cell">
+                <span class="sig-lvl-label">Take Profit</span>
+                <span class="sig-lvl-val tp">$${fp(s.tp)}</span>
+              </div>
+              <div class="sig-lvl-cell">
+                <span class="sig-lvl-label">Ratio R:R</span>
+                <span class="sig-lvl-val rr">1:${s.rr}</span>
+              </div>
+            </div>
+
+            ${s.refined ? `
+            <div class="refined-entry-badge">
+              <div class="refined-header">🎯 Entrada Refinada LTF (1:${s.refined.rr})</div>
+              <div class="refined-details">
+                <div class="refined-detail"><span>Entry:</span><span>$${fp(s.refined.entry)}</span></div>
+                <div class="refined-detail"><span>SL:</span><span style="color:#ef5350">$${fp(s.refined.sl)}</span></div>
+                <div class="refined-detail"><span>Mejora:</span><span style="color:#00e676">SL -${s.refined.improvement.slReductionPercent}%</span></div>
+              </div>
+            </div>` : ''}
+
+            <!-- 3. Line-by-Line Ordered Confluences (P1 -> P2 -> P3) -->
             ${renderPriorityStackHtml(s)}
 
-            <!-- Visual Progress Bar -->
+            <!-- 4. Live Price Progress Track -->
             <div class="trade-progress-container">
               <div class="trade-progress-labels">
-                <span style="color:#ef5350;">🛑 ${fp(s.sl)}</span>
-                <span style="color:#fff;font-weight:700;">$ ${fp(currentBtcPrice)}</span>
-                <span style="color:#00e676;">🎯 ${fp(s.tp)}</span>
+                <span style="color:#ef5350;">🛑 $${fp(s.sl)}</span>
+                <span style="color:#fff;font-weight:700;">Actual: $${fp(currentBtcPrice)}</span>
+                <span style="color:#00e676;">🎯 $${fp(s.tp)}</span>
               </div>
               <div class="trade-progress-track">
                 <div class="trade-progress-fill ${isMovingToTP ? 'positive' : 'negative'}" style="width: ${progressPct}%;"></div>
               </div>
             </div>
 
-            ${s.refined ? `
-            <div class="refined-entry-badge">
-              <div class="refined-header">🎯 ENTRADA REFINADA (LTF)</div>
-              <div class="refined-details">
-                <div class="refined-detail"><span>Entry:</span><span>${fp(s.refined.entry)}</span></div>
-                <div class="refined-detail"><span>SL:</span><span style="color:#ef5350">${fp(s.refined.sl)}</span></div>
-                <div class="refined-detail"><span>R:R:</span><span style="color:#00e676">1:${s.refined.rr}</span></div>
+            <!-- 5. Unified Action Footer: Live Feasibility + Enter Button -->
+            <div class="signal-footer-bar">
+              <div class="feasibility-badge ${feasibleClass}">
+                <span class="feasibility-title">${feasibleIcon} ${s.feasible ? 'ENTRAR AHORA' : 'NO ENTRAR'}</span>
+                <span class="feasibility-sub">${s.feasibleReason || 'Evaluando precio actual'}</span>
               </div>
-              <div class="refined-improvement">SL reducido ${s.refined.improvement.slReductionPercent}% · R:R +${s.refined.improvement.rrImprovement}</div>
-            </div>` : ''}
-            <div class="feasibility-badge ${feasibleClass}">
-              ${feasibleIcon} ${s.feasible ? 'ENTRAR' : 'NO ENTRAR'} — ${s.feasibleReason}
+              <button class="btn-entered" onclick="handleEntry('${s.id}')" title="Registrar mi entrada en esta señal">📍 Entré</button>
             </div>
-            <div class="signal-actions">
-              <button class="btn-entered" onclick="handleEntry('${s.id}')">📍 Entré</button>
-            </div>
-            <div class="signal-reason">${s.reason}</div>
           </div>`;
       }).join('');
     }
@@ -2127,6 +2324,142 @@
   }
 
   // Handle user entry via Custom Dark Modal
+  window.dismissDemoSignal = function (signalId) {
+    if (typeof SignalTracker !== 'undefined' && SignalTracker.removeSignal) {
+      SignalTracker.removeSignal(signalId);
+      renderTracker();
+    }
+  };
+
+  let _demoToggleIdx = 0;
+  window.triggerDemoSignal = function (ev) {
+    if (ev) ev.stopPropagation();
+    const candles = candleData[currentTimeframe] || candleData['15m'] || [];
+    const refPrice = candles.length > 0 ? candles[candles.length - 1].close : 94520.00;
+    const isOrbDemo = (_demoToggleIdx++ % 2) === 0;
+
+    // Remove previous demo signals so we don't clutter the list
+    for (const old of [...SignalTracker.getActive()]) {
+      if (old.isDemo && SignalTracker.removeSignal) {
+        SignalTracker.removeSignal(old.id);
+      }
+    }
+
+    const demoSignal = isOrbDemo
+      ? {
+          strategy: 'ORB',
+          type: 'long',
+          entry: Number((refPrice - 18).toFixed(2)),
+          sl: Number((refPrice - 238).toFixed(2)),
+          tp: Number((refPrice + 485).toFixed(2)),
+          rr: '2.20',
+          confidence: 'high',
+          rankScore: 143,
+          timeframe: '1m (ORB)',
+          isDemo: true,
+          priorityBreakdown: {
+            p1: {
+              status: 'aligned',
+              weight: 100,
+              badge: 'A FAVOR P1',
+              summary: 'A FAVOR de Tendencia 1.000v (Alcista) y Volumen Comprador (58.4%)',
+              items: [
+                'Tendencia Macro 1.000v: Alcista · 4H y 1D alineados (A FAVOR P1)',
+                'Flujo de Volumen: Comprador predominante (58.4%)',
+                'Noticias BTC/Macro a favor (Alcista · Volatilidad 62/100)'
+              ]
+            },
+            p2: {
+              strategy: 'ORB',
+              score: 4,
+              label: 'ORB 15m + Ruptura 5m + Retest 1m confirmado',
+              items: [
+                `ORB 15m + Ruptura 5m sobre ORB High ($${fp(refPrice - 65)}) + Retest 1m confirmado`,
+                '⚡ Velas post-ORB (5v 5m): Prom. $164.50 (1.42x ATR · Cuerpo 68%) — Expansión Fuerte',
+                '⏰ NY Open KZ (11:30-14:00 CL)'
+              ]
+            },
+            p3: {
+              score: 3,
+              items: [
+                'SMC: Apoyo en Order Block Alcista 15m',
+                'SMC: Zona Descuento (Dealing Range)',
+                'Vela de Rechazo Alcista (Pin Bar en nivel roto)'
+              ]
+            }
+          },
+          confluences: [
+            '[P1] Tendencia Macro 1.000v: Alcista (A FAVOR P1)',
+            '[P1] Flujo de Volumen: Comprador (58.4%)',
+            '[P2] ORB 15m + Ruptura 5m + Retest 1m confirmado',
+            '[P2] ⚡ Velas post-ORB (5v 5m): Prom. $164.50 (1.42x ATR · Cuerpo 68%) — Expansión Fuerte',
+            '[P3] SMC: Apoyo en Order Block Alcista 15m',
+            '[P3] Vela de Rechazo Alcista (Pin Bar)'
+          ],
+          reason: '[SEÑAL DE PRUEBA ORB] Ejemplo visual de ruptura ORB con expansión fuerte de velas post-ruptura.'
+        }
+      : {
+          strategy: 'SMC',
+          type: 'short',
+          entry: Number((refPrice + 15).toFixed(2)),
+          sl: Number((refPrice + 255).toFixed(2)),
+          tp: Number((refPrice - 510).toFixed(2)),
+          rr: '2.13',
+          confidence: 'high',
+          rankScore: 143,
+          timeframe: '15m',
+          isDemo: true,
+          priorityBreakdown: {
+            p1: {
+              status: 'aligned',
+              weight: 100,
+              badge: 'A FAVOR P1',
+              summary: 'A FAVOR de Tendencia 1.000v (Bajista) + Volumen Vendedor (56.9%)',
+              items: [
+                'Tendencia Macro 1.000v: Bajista (A FAVOR P1)',
+                'Flujo de Volumen: Vendedor predominante (56.9%)'
+              ]
+            },
+            p2: {
+              strategy: 'SMC',
+              score: 4,
+              label: 'Order Block Bajista + Liquidity Sweep',
+              items: [
+                `Gatillo POI: Order Block Bajista fuerte ($${fp(refPrice + 5)} - $${fp(refPrice + 140)})`,
+                'Barrido previo de liquidez (Buy-Side Liquidity Sweep)',
+                'Zona Premium institucional + MSS confirmado en LTF',
+                '⏰ NY Open KZ (11:30-14:00 CL)'
+              ]
+            },
+            p3: {
+              score: 3,
+              items: [
+                'Sinergia ORB 5m a favor · Velas post-ORB $152.00 (1.36x · Expansión Fuerte)',
+                'Envolvente Bajista (Bearish Engulfing) al cierre'
+              ]
+            }
+          },
+          confluences: [
+            '[P1] Tendencia Macro 1.000v: Bajista (A FAVOR P1)',
+            '[P1] Flujo de Volumen: Vendedor (56.9%)',
+            '[P2] Order Block Bajista fuerte + Liquidity Sweep',
+            '[P3] Sinergia ORB 5m a favor · Velas post-ORB $152.00 (1.36x · Expansión Fuerte)'
+          ],
+          reason: '[SEÑAL DE PRUEBA SMC] Ejemplo visual de señal SMC con sinergia P3 de velas post-ORB.'
+        };
+
+    const added = SignalTracker.addSignal(demoSignal);
+    if (added) {
+      added.isDemo = true;
+      SignalTracker.updateWithPrice(refPrice);
+      renderTracker();
+      playSignalSound('high');
+      if (window.TelegramNotifier) {
+        window.TelegramNotifier.notifySignals([added], refPrice);
+      }
+    }
+  };
+
   window.handleEntry = function (signalId) {
     const signal = SignalTracker.getActive().find(s => s.id === signalId);
     if (!signal) return;
@@ -2456,10 +2789,13 @@
       const orbEnt = os.entries1m && os.entries1m.length > 0 ? os.entries1m[os.entries1m.length - 1] : null;
 
       if (orbEnt && orbEnt.p1 && orbEnt.p1.status === 'aligned') {
+        const psTxt = orbEnt.postBreakoutStats
+          ? ` · Velas post-ORB $${fp(orbEnt.postBreakoutStats.avgRange)} (${orbEnt.postBreakoutStats.expansionRatio}x · ${orbEnt.postBreakoutStats.label})`
+          : '';
         messages.push({
           type: 'valid', category: 'ORB EJECUCIÓN 1M',
           icon: '🌅',
-          message: `[ORB] Setup ${orbEnt.direction.toUpperCase()} completo (15m▸5m▸1m) en $${fp(orbEnt.entry)} ▸ ${orbEnt.p1.summary}. R:R 1:${orbEnt.rr}.`,
+          message: `[ORB] Setup ${orbEnt.direction.toUpperCase()} completo (15m▸5m▸1m) en $${fp(orbEnt.entry)}${psTxt} ▸ ${orbEnt.p1.summary}. R:R 1:${orbEnt.rr}.`,
           score: Math.max(6, score)
         });
       } else if (orbBrk && orbBrk.p1 && orbBrk.p1.status === 'counter') {
@@ -2470,12 +2806,15 @@
           score: 2
         });
       } else if (orbBrk && !orbEnt) {
+        const ps = orbBrk.postBreakoutStats;
+        const psTxt = ps ? ` · Prom. velas $${fp(ps.avgRange)} (${ps.expansionRatio}x · ${ps.label})` : '';
+        const isWeak = ps && ps.regime === 'weak_compression';
         messages.push({
-          type: orbBrk.p1 && orbBrk.p1.status === 'aligned' ? 'valid' : 'neutral',
-          category: 'ORB RUPTURA 5M',
-          icon: '⚡',
-          message: `[ORB] Paso 2 confirmado en 5m (${orbBrk.direction === 'long' ? '↑ ORB High' : '↓ ORB Low'}: $${fp(orbBrk.closePrice)}) · ${orbBrk.p1 ? orbBrk.p1.badge : ''}. Aguardando gatillo de entrada en 1m.`,
-          score: Math.max(4, score)
+          type: isWeak ? 'warning' : (orbBrk.p1 && orbBrk.p1.status === 'aligned' ? 'valid' : 'neutral'),
+          category: isWeak ? 'ORB COMPRESIÓN POST-RUPTURA' : 'ORB RUPTURA 5M',
+          icon: isWeak ? '⚠️' : '⚡',
+          message: `[ORB] Paso 2 confirmado en 5m (${orbBrk.direction === 'long' ? '↑ ORB High' : '↓ ORB Low'}: $${fp(orbBrk.closePrice)})${psTxt} · ${orbBrk.p1 ? orbBrk.p1.badge : ''}. Aguardando gatillo 1m.`,
+          score: isWeak ? 2 : Math.max(4, score)
         });
       } else if (!orbBrk && os.unconfirmedTouches && os.unconfirmedTouches.length > 0) {
         messages.push({

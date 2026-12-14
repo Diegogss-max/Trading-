@@ -220,8 +220,14 @@ const NewsSentinel = (function () {
       confluences: [...(signal.confluences || [])],
       priorityBreakdown: signal.priorityBreakdown
         ? {
-            p1: { ...signal.priorityBreakdown.p1 },
-            p2: { ...signal.priorityBreakdown.p2 },
+            p1: {
+              ...signal.priorityBreakdown.p1,
+              items: [...((signal.priorityBreakdown.p1 && signal.priorityBreakdown.p1.items) || [])]
+            },
+            p2: {
+              ...signal.priorityBreakdown.p2,
+              items: [...((signal.priorityBreakdown.p2 && signal.priorityBreakdown.p2.items) || [])]
+            },
             p3: {
               ...signal.priorityBreakdown.p3,
               items: [...((signal.priorityBreakdown.p3 && signal.priorityBreakdown.p3.items) || [])]
@@ -240,21 +246,30 @@ const NewsSentinel = (function () {
       if (enriched.priorityBreakdown) {
         enriched.priorityBreakdown.p1.status = 'counter';
         enriched.priorityBreakdown.p1.summary += ` · ⚠️ ${p1.lockReason}`;
+        enriched.priorityBreakdown.p1.items.push(`⚠️ ${p1.lockReason}`);
       }
     } else if (p1.dominantBias === dirBias) {
-      const label = `[P1 News] Flujo ${dirBias === 'bullish' ? 'Alcista' : 'Bajista'} BTC/Macro (${currentReport.dailyVolatilityIndex}/100)`;
+      const cleanLine = `Noticias BTC/Macro a favor (${dirBias === 'bullish' ? 'Alcista' : 'Bajista'} · Volatilidad ${currentReport.dailyVolatilityIndex}/100)`;
+      const label = `[P1 News] ${cleanLine}`;
       if (!enriched.confluences.includes(label)) enriched.confluences.push(label);
       enriched.rankScore = (enriched.rankScore || 100) + 12;
       if (enriched.priorityBreakdown) {
         enriched.priorityBreakdown.p1.summary += ' + Noticias P1 a favor';
+        if (!enriched.priorityBreakdown.p1.items.includes(cleanLine)) {
+          enriched.priorityBreakdown.p1.items.push(cleanLine);
+        }
       }
     } else if (p1.dominantBias === oppBias && p1.headlines && p1.headlines.length > 0) {
-      const warnLabel = `⚠️ [P1 News] Catalizador diario en contra (${p1.badge})`;
+      const cleanWarn = `⚠️ Catalizador noticioso diario en contra (${p1.badge})`;
+      const warnLabel = `[P1 News] ${cleanWarn}`;
       if (!enriched.confluences.includes(warnLabel)) enriched.confluences.push(warnLabel);
       enriched.rankScore = Math.max(0, (enriched.rankScore || 100) - 35);
       if (enriched.priorityBreakdown) {
         enriched.priorityBreakdown.p1.status = 'partial';
         enriched.priorityBreakdown.p1.summary += ' · ⚠️ Noticias P1 en contra';
+        if (!enriched.priorityBreakdown.p1.items.includes(cleanWarn)) {
+          enriched.priorityBreakdown.p1.items.push(cleanWarn);
+        }
       }
     }
 
@@ -262,13 +277,17 @@ const NewsSentinel = (function () {
     if (config.applyP2Catalysts && p2 && Array.isArray(p2.catalysts)) {
       const alignedDriver = p2.catalysts.find(c => c.bias === dirBias || c.bias === 'neutral');
       if (alignedDriver) {
-        const p2Tag = `[P2 News] ${alignedDriver.channel === 'direct' ? 'BTC' : 'Macro'}: ${alignedDriver.tag}`;
+        const cleanP2 = `Catalizador ${alignedDriver.channel === 'direct' ? 'BTC' : 'Macro'}: ${alignedDriver.tag}`;
+        const p2Tag = `[P2 News] ${cleanP2}`;
         if (!enriched.confluences.includes(p2Tag)) enriched.confluences.push(p2Tag);
         enriched.rankScore = (enriched.rankScore || 100) + (alignedDriver.bias === dirBias ? 8 : 4);
         if (enriched.priorityBreakdown) {
           enriched.priorityBreakdown.p2.score = Math.min(4, (enriched.priorityBreakdown.p2.score || 2) + 1);
           if (!enriched.priorityBreakdown.p2.label.includes(alignedDriver.tag)) {
             enriched.priorityBreakdown.p2.label += ` · ${alignedDriver.tag}`;
+          }
+          if (!enriched.priorityBreakdown.p2.items.includes(cleanP2)) {
+            enriched.priorityBreakdown.p2.items.push(cleanP2);
           }
         }
       }

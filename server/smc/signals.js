@@ -534,19 +534,35 @@ function attachSMCPriority(signal, p2Label, conf, secPatterns) {
   const p3Items = secPatterns && secPatterns.labels ? [...secPatterns.labels] : [];
   const p3Score = secPatterns ? secPatterns.bonusScore : 0;
   const p2Score = Math.max(1, conf.score - p3Score);
+  const isLong = signal.type === 'long';
+  const p1Items = [
+    `Tendencia Macro 1.000v: ${isLong ? 'Alcista' : 'Bajista'} (Filtro P1 OK)`,
+    `Volumen Predominante: ${isLong ? 'Comprador' : 'Vendedor'} (Filtro P1 OK)`
+  ];
   const p1 = {
     status: 'aligned',
     weight: 100,
     badge: 'A FAVOR P1',
-    summary: `A FAVOR de Tendencia 1.000v (${signal.type === 'long' ? 'Alcista' : 'Bajista'}) + Volumen ${signal.type === 'long' ? 'Comprador' : 'Vendedor'}`
+    summary: `A FAVOR de Tendencia 1.000v (${isLong ? 'Alcista' : 'Bajista'}) + Volumen ${isLong ? 'Comprador' : 'Vendedor'}`,
+    items: p1Items
   };
+
+  // Extract P2 specific items (exclude P1 trend/volume lines and P3 secondary pattern labels)
+  const p3Set = new Set(p3Items);
+  const extraP2 = (conf.details || []).filter(d =>
+    !p3Set.has(d) &&
+    !/^Tendencia\s/i.test(d) &&
+    !/^Vol(\.|umen)\s/i.test(d)
+  );
+  const p2Items = [p2Label, ...extraP2.filter(x => x.toLowerCase() !== p2Label.toLowerCase())];
+
   const rankScore = p1.weight + Math.min(4, p2Score) * 10 + Math.min(4, p3Score);
   return {
     ...signal,
     rankScore,
     priorityBreakdown: {
       p1,
-      p2: { strategy: 'SMC', score: Math.min(4, p2Score), label: p2Label },
+      p2: { strategy: 'SMC', score: Math.min(4, p2Score), label: p2Label, items: p2Items },
       p3: { score: Math.min(4, p3Score), items: p3Items }
     }
   };

@@ -1317,8 +1317,14 @@
       confluences: [...(signal.confluences || [])],
       priorityBreakdown: signal.priorityBreakdown
         ? {
-            p1: { ...signal.priorityBreakdown.p1 },
-            p2: { ...signal.priorityBreakdown.p2 },
+            p1: {
+              ...signal.priorityBreakdown.p1,
+              items: [...((signal.priorityBreakdown.p1 && signal.priorityBreakdown.p1.items) || [])]
+            },
+            p2: {
+              ...signal.priorityBreakdown.p2,
+              items: [...((signal.priorityBreakdown.p2 && signal.priorityBreakdown.p2.items) || [])]
+            },
             p3: {
               ...signal.priorityBreakdown.p3,
               items: [...((signal.priorityBreakdown.p3 && signal.priorityBreakdown.p3.items) || [])]
@@ -1341,11 +1347,15 @@
           return null;
         }
       }
+      const cleanLine = `✓ Filtro Lab P1: Volumen ≥ ${p1Params.minVolumeDominance}%${p1Params.trendMode === 'strict_ema200_mtf' ? ' + EMA200' : ''}`;
       const tag = `[Filtro P1 Activo] Vol ≥${p1Params.minVolumeDominance}% OK`;
       if (!updated.confluences.includes(tag)) updated.confluences.push(tag);
       updated.rankScore = (updated.rankScore || 100) + 6;
       if (updated.priorityBreakdown) {
         updated.priorityBreakdown.p1.summary += ` · ✓ Filtro Lab (${p1Params.minVolumeDominance}%)`;
+        if (!updated.priorityBreakdown.p1.items.includes(cleanLine)) {
+          updated.priorityBreakdown.p1.items.push(cleanLine);
+        }
       }
     }
 
@@ -1363,12 +1373,16 @@
           return null;
         }
       }
+      const cleanP2 = `✓ Filtro Lab P2: ${p2Params.scheduleMode !== 'all_sessions' ? 'Killzone activa' : 'Zona validada'} · R:R ≥ 1:${p2Params.minRR}`;
       const tag = `[Filtro P2 Activo] ${p2Params.scheduleMode !== 'all_sessions' ? 'Killzone' : 'Zona'} R:R≥${p2Params.minRR}`;
       if (!updated.confluences.includes(tag)) updated.confluences.push(tag);
       updated.rankScore = (updated.rankScore || 100) + 5;
       if (updated.priorityBreakdown) {
         updated.priorityBreakdown.p2.score = Math.min(4, (updated.priorityBreakdown.p2.score || 2) + 1);
         updated.priorityBreakdown.p2.label += ' · ✓ Validado por Lab';
+        if (!updated.priorityBreakdown.p2.items.includes(cleanP2)) {
+          updated.priorityBreakdown.p2.items.push(cleanP2);
+        }
       }
     }
 

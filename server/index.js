@@ -265,17 +265,25 @@ function performAnalysis(timeframe) {
     smcContext: smc15mContext
   });
 
-  // Cross-enrich SMC signals with Priority 3 ORB synergy when aligned on the active day
+  // Cross-enrich SMC signals with Priority 3 ORB synergy + Post-ORB Candle Size metrics when aligned on active day
   if (orb && orb.activeSession) {
     const activeBrk = orb.activeSession.breakouts5m.find(b => !b.invalidated);
     if (activeBrk) {
+      const postStats = activeBrk.postBreakoutStats;
       for (const sig of smcSignals) {
         if (sig.type === activeBrk.direction) {
-          sig.confluences = [...(sig.confluences || []), 'ORB: Ruptura 5m a favor'];
-          sig.rankScore = (sig.rankScore || 100) + 2;
+          let orbSynergyLine = 'Sinergia ORB: Ruptura 5m confirmada a favor';
+          let bonusPts = 1;
+          if (postStats) {
+            orbSynergyLine = `Sinergia ORB 5m a favor · Velas post-ORB $${postStats.avgRange} (${postStats.expansionRatio}x · ${postStats.label})`;
+            if (postStats.regime === 'strong_expansion') bonusPts = 2;
+            else if (postStats.regime === 'weak_compression') bonusPts = 0;
+          }
+          sig.confluences = [...(sig.confluences || []), `[P3] ${orbSynergyLine}`];
+          sig.rankScore = (sig.rankScore || 100) + bonusPts;
           if (sig.priorityBreakdown && sig.priorityBreakdown.p3) {
-            sig.priorityBreakdown.p3.items.push('Coincidencia con Ruptura ORB 5m');
-            sig.priorityBreakdown.p3.score = Math.min(4, sig.priorityBreakdown.p3.score + 2);
+            sig.priorityBreakdown.p3.items.push(orbSynergyLine);
+            sig.priorityBreakdown.p3.score = Math.min(4, sig.priorityBreakdown.p3.score + bonusPts);
           }
         }
       }

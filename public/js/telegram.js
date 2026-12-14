@@ -98,30 +98,46 @@
     
     // Encabezado que inicia de inmediato con la calidad y estrategia para que se vea en el banner
     const headerTitle = `${confTag} ${emoji} <b>[${stratLabel}] SEÑAL ${isLong ? 'LONG' : 'SHORT'} — BTC/USDT</b>`;
-    const p1Line = signal.priorityBreakdown && signal.priorityBreakdown.p1
-      ? `\n🛡️ <b>Prioridad 1 (Macro):</b> ${signal.priorityBreakdown.p1.summary}`
-      : '';
-    const kzLabel = signal.confluences && signal.confluences.find(c => c.includes('KZ')) ? `\n⏰ <b>Killzone:</b> ${signal.confluences.find(c => c.includes('KZ'))}` : '';
-    const confluences = signal.confluences && signal.confluences.length
-      ? `\n📋 <b>Confluencias:</b> ${signal.confluences.join(' · ')}`
-      : '';
+
+    // Construir bloque de confluencias ordenado línea por línea (P1 -> P2 -> P3)
+    const pb = signal.priorityBreakdown || {};
+    const stripTag = (t) => String(t || '').replace(/^(\s*⚠️\s*)?\[(P1|P2|P3)[^\]]*\]\s*/i, '$1').trim();
+    const p1Items = Array.isArray(pb.p1 && pb.p1.items) && pb.p1.items.length > 0
+      ? pb.p1.items.map(stripTag)
+      : (pb.p1 && pb.p1.summary ? [pb.p1.summary] : []);
+    const p2Items = Array.isArray(pb.p2 && pb.p2.items) && pb.p2.items.length > 0
+      ? pb.p2.items.map(stripTag)
+      : (pb.p2 && pb.p2.label ? [pb.p2.label] : []);
+    const p3Items = Array.isArray(pb.p3 && pb.p3.items) && pb.p3.items.length > 0
+      ? pb.p3.items.map(stripTag)
+      : [];
+
+    let orderedConfluencesBlock = '\n\n📋 <b>CONFLUENCIAS POR PRIORIDAD:</b>';
+    if (p1Items.length > 0) {
+      orderedConfluencesBlock += `\n🛡️ <b>P1 (Contexto Macro):</b>\n` + p1Items.map(x => `  • ${x}`).join('\n');
+    }
+    if (p2Items.length > 0) {
+      orderedConfluencesBlock += `\n⚡ <b>P2 (Gatillo &amp; Fuerza):</b>\n` + p2Items.map(x => `  • ${x}`).join('\n');
+    }
+    if (p3Items.length > 0) {
+      orderedConfluencesBlock += `\n✨ <b>P3 (Confirmaciones Extra):</b>\n` + p3Items.map(x => `  • ${x}`).join('\n');
+    } else {
+      orderedConfluencesBlock += `\n✨ <b>P3 (Confirmaciones Extra):</b>\n  • Sin confluencias secundarias adicionales`;
+    }
 
     return (
       `${headerTitle}\n` +
       `━━━━━━━━━━━━━━━━━━\n` +
       `⚙️ <b>Estrategia:</b> ${stratLabel}\n` +
-      `🔥 <b>Calidad:</b> ${confDesc}\n` +
+      `🔥 <b>Calidad:</b> ${confDesc}${signal.rankScore ? ` (Score ${signal.rankScore})` : ''}\n` +
       `📈 <b>Tipo:</b> ${typeLabel}\n` +
       `💰 <b>Precio actual:</b> $${fp(btcPrice)}\n` +
       `🎯 <b>Entrada:</b> $${fp(signal.entry)}\n` +
       `🛑 <b>Stop Loss:</b> $${fp(signal.sl)}\n` +
       `✅ <b>Take Profit:</b> $${fp(signal.tp)}\n` +
       `⚖️ <b>R:R:</b> 1:${signal.rr}` +
-      p1Line +
-      kzLabel +
-      confluences +
-      `\n\n📝 ${signal.reason || ''}\n` +
-      `━━━━━━━━━━━━━━━━━━\n` +
+      orderedConfluencesBlock +
+      `\n━━━━━━━━━━━━━━━━━━\n` +
       `⏱ ${new Date().toLocaleString('es-CL', { timeZone: 'America/Santiago' })}`
     );
   }
@@ -189,13 +205,45 @@
         .catch(e => console.warn('Telegram macro error:', e));
     },
 
-    /** Test message */
+    /** Test message — sends a full realistic P1/P2/P3 sample signal so user sees the exact format */
     async test(token, chatId) {
-      const msg =
-        `✅ <b>Forbes Secrets — Notificaciones activadas</b>\n` +
-        `━━━━━━━━━━━━━━━━━━\n` +
-        `Todo listo. Recibirás alertas aquí para todas las señales detectadas (alta, media y baja confluencia).\n` +
-        `⏱ ${new Date().toLocaleString('es-CL', { timeZone: 'America/Santiago' })}`;
+      const sampleSignal = {
+        strategy: 'ORB',
+        type: 'long',
+        entry: 94500.00,
+        sl: 94280.00,
+        tp: 94985.00,
+        rr: '2.20',
+        confidence: 'high',
+        rankScore: 143,
+        priorityBreakdown: {
+          p1: {
+            status: 'aligned',
+            items: [
+              'Tendencia Macro 1.000v: Alcista · 4H y 1D alineados (A FAVOR P1)',
+              'Flujo de Volumen: Comprador predominante (58.4%)',
+              'Noticias BTC/Macro a favor (Alcista · Volatilidad 62/100)'
+            ]
+          },
+          p2: {
+            score: 4,
+            items: [
+              'ORB 15m + Ruptura 5m sobre ORB High ($94,435.00) + Retest 1m confirmado',
+              '⚡ Velas post-ORB (5v 5m): Prom. $164.50 (1.42x ATR · Cuerpo 68%) — Expansión Fuerte',
+              '⏰ NY Open KZ (11:30-14:00 CL)'
+            ]
+          },
+          p3: {
+            score: 3,
+            items: [
+              'SMC: Apoyo en Order Block Alcista 15m',
+              'SMC: Zona Descuento (Dealing Range)',
+              'Vela de Rechazo Alcista (Pin Bar en nivel roto)'
+            ]
+          }
+        }
+      };
+      const msg = `🧪 <b>[VISTA PREVIA — SEÑAL DE PRUEBA]</b>\n` + formatSignalMsg(sampleSignal, 94518.50);
       return sendMessage(token, chatId, msg);
     },
 

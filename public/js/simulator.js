@@ -48,6 +48,7 @@ const SignalTracker = (function () {
       orbMeta: signal.orbMeta || null,
       reason: signal.reason,
       timeframe: signal.timeframe || '15m',
+      isDemo: !!signal.isDemo,
       createdAt: Date.now(),
       status: 'active', // active, hit_tp, hit_sl, expired
       feasible: true,
@@ -57,6 +58,16 @@ const SignalTracker = (function () {
     activeSignals.push(tracked);
     save();
     return tracked;
+  }
+
+  function removeSignal(id) {
+    const idx = activeSignals.findIndex(s => s.id === id);
+    if (idx !== -1) {
+      activeSignals.splice(idx, 1);
+      save();
+      return true;
+    }
+    return false;
   }
 
   function updateWithPrice(currentPrice) {
@@ -171,6 +182,7 @@ const SignalTracker = (function () {
 
   return {
     addSignal,
+    removeSignal,
     updateWithPrice,
     getActive: () => activeSignals,
     getHistory: (n) => historySignals.slice(0, n || 30),
