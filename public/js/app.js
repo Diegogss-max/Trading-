@@ -8,7 +8,10 @@
   let candleData = {};
   let htfAnalysis = {};
   let binanceWs = null;
-  let drawnObjects = { obs: [], fvgs: [], liquidity: [], pd: [], bos: [], choch: [], kz: [], orbRanges: [], orbSignals: [], myTrades: [] };
+  let drawnObjects = { obs: [], fvgs: [], liquidity: [], pd: [], bos: [], choch: [], kz: [], orbRanges: [], orbSignals: [] };
+  // Persistent PriceLine Map for active user trades (tradeId -> { entryLine, tpLine, slLine })
+  // Kept completely separate from drawnObjects so SMC/ORB redraws NEVER wipe or flicker active trade lines!
+  const activeTradePriceLines = new Map();
   let markers = [];
   let lastSignalTime = 0;
   let lastOrbSignalTime = 0;
@@ -489,7 +492,9 @@
     } else {
       chart.timeScale().fitContent();
     }
-    updatePriceDisplay(candles[candles.length - 1]);
+    const lastCandle = candles[candles.length - 1];
+    updatePriceDisplay(lastCandle);
+    drawMyTrades(lastCandle.close);
     runAnalysis(tf);
   }
 
@@ -569,6 +574,7 @@
       if (tf === currentTimeframe) {
         candleSeries.update(candle);
         updatePriceDisplay(candle);
+        drawMyTrades(candle.close);
         if (shouldRunAnalysis) {
           _lastIntrabarAnalysis[tf] = nowMs;
           runAnalysis(tf);
@@ -1245,6 +1251,9 @@
 
     markers = [...smcMarkers, ...orbMarkers, ...labInspectMarkers].sort((a, b) => a.time - b.time);
     candleSeries.setMarkers(markers.length > 0 ? markers : []);
+
+    // Ensure active user trade lines (Entry / SL / TP) remain synced without flicker
+    drawMyTrades(candles[candles.length - 1].close);
   }
 
   function clearDrawnObjects() {
@@ -1267,7 +1276,7 @@
         }
       }
     }
-    drawnObjects = { obs: [], fvgs: [], liquidity: [], pd: [], bos: [], choch: [], kz: [], orbRanges: [], orbSignals: [], myTrades: [] };
+    drawnObjects = { obs: [], fvgs: [], liquidity: [], pd: [], bos: [], choch: [], kz: [], orbRanges: [], orbSignals: [] };
   }
 
   function updateORBPanel(orbResult) {
@@ -2261,65 +2270,82 @@
 
   function fp(price) { return price ? Number(price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '--'; }
 
-  // Draw active trade lines dynamically on Lightweight Chart
+  // Draw & update active trade lines smoothly in-place on Lightweight Chart (zero flicker!)
   function drawMyTrades(currentPrice) {
     if (!candleSeries) return;
-    if (drawnObjects.myTrades && drawnObjects.myTrades.length > 0) {
-      for (const line of drawnObjects.myTrades) {
-        try { candleSeries.removePriceLine(line); } catch (e) { /* ignore */ }
+
+    const openTrades = MyTrades.getOpen() || [];
+    const openIds = new Set(openTrades.map(t => t.id));
+
+    // 1. Remove lines ONLY for trades that were closed
+    for (const [tradeId, lines] of activeTradePriceLines.entries()) {
+      if (!openIds.has(tradeId)) {
+        try { candleSeries.removePriceLine(lines.entryLine); } catch (e) { /* ignore */ }
+        try { candleSeries.removePriceLine(lines.tpLine); } catch (e) { /* ignore */ }
+        try { candleSeries.removePriceLine(lines.slLine); } catch (e) { /* ignore */ }
+        activeTradePriceLines.delete(tradeId);
       }
     }
-    drawnObjects.myTrades = [];
 
-    const openTrades = MyTrades.getOpen();
-    if (!openTrades || openTrades.length === 0) return;
-
+    // 2. Create or smoothly update in-place via applyOptions() for every open trade
     for (const t of openTrades) {
-      let currentPnl = 0;
-      if (currentPrice > 0) {
+      let currentPnl = '0.00';
+      if (currentPrice > 0 && t.entryPrice > 0) {
         currentPnl = t.type === 'long'
-          ? ((currentPrice - t.entryPrice) / t.entryPrice * 100).toFixed(2)
-          : ((t.entryPrice - currentPrice) / t.entryPrice * 100).toFixed(2);
+          ? (((currentPrice - t.entryPrice) / t.entryPrice) * 100).toFixed(2)
+          : (((t.entryPrice - currentPrice) / t.entryPrice) * 100).toFixed(2);
       }
-      const pnlToTP = t.type === 'long'
-        ? ((t.tp - t.entryPrice) / t.entryPrice * 100).toFixed(2)
-        : ((t.entryPrice - t.tp) / t.entryPrice * 100).toFixed(2);
-      const pnlToSL = t.type === 'long'
-        ? ((t.sl - t.entryPrice) / t.entryPrice * 100).toFixed(2)
-        : ((t.entryPrice - t.sl) / t.entryPrice * 100).toFixed(2);
+      const pnlToTP = t.entryPrice > 0
+        ? (t.type === 'long'
+            ? (((t.tp - t.entryPrice) / t.entryPrice) * 100).toFixed(2)
+            : (((t.entryPrice - t.tp) / t.entryPrice) * 100).toFixed(2))
+        : '0.00';
+      const pnlToSL = t.entryPrice > 0
+        ? (t.type === 'long'
+            ? (((t.sl - t.entryPrice) / t.entryPrice) * 100).toFixed(2)
+            : (((t.entryPrice - t.sl) / t.entryPrice) * 100).toFixed(2))
+        : '0.00';
 
-      // Entry line (Blue solid)
-      const entryLine = candleSeries.createPriceLine({
+      const entryOpts = {
         price: t.entryPrice,
         color: '#2196f3',
         lineWidth: 2,
         lineStyle: 0,
         axisLabelVisible: true,
-        title: `📍 ENTRADA (${currentPnl >= 0 ? '+' : ''}${currentPnl}%)`
-      });
-      drawnObjects.myTrades.push(entryLine);
+        title: `📍 ENTRADA (${parseFloat(currentPnl) >= 0 ? '+' : ''}${currentPnl}%)`
+      };
 
-      // TP line (Green dashed)
-      const tpLine = candleSeries.createPriceLine({
+      const tpOpts = {
         price: t.tp,
         color: '#00e676',
         lineWidth: 2,
         lineStyle: 2,
         axisLabelVisible: true,
         title: `🎯 TP (+${pnlToTP}%)`
-      });
-      drawnObjects.myTrades.push(tpLine);
+      };
 
-      // SL line (Red dashed or Gold for Breakeven)
-      const slLine = candleSeries.createPriceLine({
+      const slOpts = {
         price: t.sl,
         color: t.isBreakeven ? '#ffd600' : '#ef5350',
         lineWidth: 2,
         lineStyle: 2,
         axisLabelVisible: true,
         title: t.isBreakeven ? `🛡️ BREAKEVEN (${fp(t.sl)})` : `🛑 SL (${pnlToSL}%)`
-      });
-      drawnObjects.myTrades.push(slLine);
+      };
+
+      const existing = activeTradePriceLines.get(t.id);
+      if (existing) {
+        // In-place update: keeps lines 100% steady on screen while updating PnL / Breakeven
+        existing.entryLine.applyOptions(entryOpts);
+        existing.tpLine.applyOptions(tpOpts);
+        existing.slLine.applyOptions(slOpts);
+      } else {
+        activeTradePriceLines.set(t.id, {
+          entryLine: candleSeries.createPriceLine(entryOpts),
+          tpLine: candleSeries.createPriceLine(tpOpts),
+          slLine: candleSeries.createPriceLine(slOpts)
+        });
+      }
     }
   }
 
