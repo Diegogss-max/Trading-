@@ -224,6 +224,14 @@
     <div class="main-content">
       <div class="chart-container-wrapper"
         style="flex: 1; height: 100%; position: relative; display: flex; flex-direction: column; overflow: hidden;">
+        <!-- Quick Floating Layers Toggle Pill on Chart -->
+        <div class="chart-layers-quickbar" id="chartLayersQuickbar">
+          <button type="button" class="btn-chart-layers-pill" id="chartToggleAllLayersBtn"
+            title="Mostrar u ocultar todas las capas visuales SMC y ORB sobre el gráfico">
+            <span id="chartLayersPillIcon">👁️</span>
+            <span id="chartLayersPillText">Mostrar Capas</span>
+          </button>
+        </div>
         <div class="chart-container" id="chartContainer" style="flex: 1; height: 100%;"></div>
         <div class="chart-container" id="vooChartContainer" style="display: none; flex: 1; height: 100%;">
           <div id="tradingview_voo" style="height: 100%; width: 100%;"></div>
@@ -519,47 +527,67 @@
           <div class="panel-section visualization-controls">
             <h3>👁️ Capas &amp; Motores</h3>
             <div>
+              <!-- Master All-Layers Controls -->
+              <div class="master-layers-bar">
+                <button type="button" class="btn-master-layers toggle-main" id="btnToggleAllLayers">
+                  👁️ Activar Todas las Capas
+                </button>
+                <div class="master-layers-subrow">
+                  <button type="button" class="btn-master-group" id="btnToggleSmcGroup" title="Activar/Desactivar solo las capas SMC/ICT">SMC</button>
+                  <button type="button" class="btn-master-group" id="btnToggleOrbGroup" title="Activar/Desactivar solo las capas ORB">ORB</button>
+                  <button type="button" class="btn-master-group clear" id="btnClearAllLayers" title="Dejar el gráfico 100% limpio (solo velas y tus trades)">Limpiar</button>
+                </div>
+              </div>
+
               <div class="layer-group-label">Capas Visuales SMC / ICT</div>
               <div class="control-toggles">
                 <label class="toggle-control">
-                  <input type="checkbox" id="toggle-bos" checked>
+                  <input type="checkbox" id="toggle-bos">
                   <span>BOS</span>
                 </label>
                 <label class="toggle-control">
-                  <input type="checkbox" id="toggle-choch" checked>
+                  <input type="checkbox" id="toggle-choch">
                   <span>CHoCH</span>
                 </label>
                 <label class="toggle-control">
-                  <input type="checkbox" id="toggle-ob" checked>
+                  <input type="checkbox" id="toggle-ob">
                   <span>Order Blocks</span>
                 </label>
                 <label class="toggle-control">
-                  <input type="checkbox" id="toggle-fvg" checked>
+                  <input type="checkbox" id="toggle-fvg">
                   <span>FVGs</span>
                 </label>
                 <label class="toggle-control">
-                  <input type="checkbox" id="toggle-liq" checked>
+                  <input type="checkbox" id="toggle-liq">
                   <span>Liquidez</span>
                 </label>
                 <label class="toggle-control">
-                  <input type="checkbox" id="toggle-kz" checked>
+                  <input type="checkbox" id="toggle-kz">
                   <span>Killzones</span>
+                </label>
+                <label class="toggle-control">
+                  <input type="checkbox" id="toggle-pd">
+                  <span>Zonas P / D</span>
+                </label>
+                <label class="toggle-control">
+                  <input type="checkbox" id="toggle-smc-markers">
+                  <span>Señales Gráfico</span>
                 </label>
               </div>
 
               <div class="layer-group-label" style="margin-top:14px;">Capas Visuales ORB (Apertura)</div>
               <div class="control-toggles">
                 <label class="toggle-control orb-toggle">
-                  <input type="checkbox" id="toggle-orb-range" checked>
+                  <input type="checkbox" id="toggle-orb-range">
                   <span>ORB High / Low (15m)</span>
                 </label>
                 <label class="toggle-control orb-toggle">
-                  <input type="checkbox" id="toggle-orb-events" checked>
+                  <input type="checkbox" id="toggle-orb-events">
                   <span>Ruptura 5m / 1m</span>
                 </label>
               </div>
 
-              <div class="layer-group-label" style="margin-top:14px;">Motores de Señales</div>
+              <div class="layer-group-label" style="margin-top:14px;">Motores de Señales (En segundo plano)</div>
               <div class="control-toggles">
                 <label class="toggle-control">
                   <input type="checkbox" id="toggle-engine-smc" checked>

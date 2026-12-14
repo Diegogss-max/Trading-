@@ -15,15 +15,23 @@
   let markers = [];
   let lastSignalTime = 0;
   let lastOrbSignalTime = 0;
+  // All visual chart overlays start OFF by default so the chart opens clean (candles + user's active trades only).
+  // Background signal engines (engineSmc, engineOrb) stay ON so alerts & recommended signals keep working!
+  const SMC_VISUAL_LAYER_KEYS = ['bos', 'choch', 'ob', 'fvg', 'liq', 'kz', 'pd', 'smcMarkers'];
+  const ORB_VISUAL_LAYER_KEYS = ['orbRange', 'orbEvents'];
+  const ALL_VISUAL_LAYER_KEYS = [...SMC_VISUAL_LAYER_KEYS, ...ORB_VISUAL_LAYER_KEYS];
+
   let activeToggles = {
-    bos: true,
-    choch: true,
-    ob: true,
-    fvg: true,
-    liq: true,
-    kz: true,
-    orbRange: true,
-    orbEvents: true,
+    bos: false,
+    choch: false,
+    ob: false,
+    fvg: false,
+    liq: false,
+    kz: false,
+    pd: false,
+    smcMarkers: false,
+    orbRange: false,
+    orbEvents: false,
     engineSmc: true,
     engineOrb: true
   };
@@ -1099,15 +1107,15 @@
       }
     }
 
-    // PREMIUM / DISCOUNT - Subtle zone markers
-    if (pd) {
+    // PREMIUM / DISCOUNT - Subtle zone markers (only drawn when Zonas P/D layer is enabled)
+    if (activeToggles.pd && pd) {
       drawnObjects.pd.push(candleSeries.createPriceLine({ price: pd.equilibrium, color: '#90a4ae', lineWidth: 2, lineStyle: 4, axisLabelVisible: true, title: '═══ EQUILIBRIO ═══' }));
       drawnObjects.pd.push(candleSeries.createPriceLine({ price: pd.rangeHigh, color: '#ef5350', lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: '▲ PREMIUM' }));
       drawnObjects.pd.push(candleSeries.createPriceLine({ price: pd.rangeLow, color: '#26a69a', lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: '▼ DISCOUNT' }));
     }
 
-    // SMC SIGNALS - Entry, SL, TP (only if SMC engine visual signals present)
-    if (activeToggles.engineSmc) {
+    // SMC SIGNALS - Entry, SL, TP on chart (only if SMC engine AND visual chart signals toggle are enabled)
+    if (activeToggles.engineSmc && activeToggles.smcMarkers) {
       for (const s of signals.slice(-3)) {
         smcMarkers.push({
           time: s.time,
@@ -1875,11 +1883,13 @@
     };
 
     if (tabBtc && tabVoo) {
+      const quickLayersBar = document.getElementById('chartLayersQuickbar');
       tabBtc.addEventListener('click', () => {
         tabBtc.classList.add('active');
         tabVoo.classList.remove('active');
         containerBtc.style.display = 'block';
         containerVoo.style.display = 'none';
+        if (quickLayersBar) quickLayersBar.style.display = 'flex';
         syncAssetTrigger('BTC/USDT', 'SMC', 'btc');
         if (chart && containerBtc) {
           setTimeout(() => chart.applyOptions({ width: containerBtc.clientWidth, height: containerBtc.clientHeight }), 40);
@@ -1891,6 +1901,7 @@
         tabBtc.classList.remove('active');
         containerBtc.style.display = 'none';
         containerVoo.style.display = 'block';
+        if (quickLayersBar) quickLayersBar.style.display = 'none';
         syncAssetTrigger('VOO ETF', 'TV', 'voo');
         initTradingViewWidget();
       });
@@ -1981,56 +1992,133 @@
       });
     }
 
-    // Toggle checkboxes
-    const toggleBos = document.getElementById('toggle-bos');
-    const toggleChoch = document.getElementById('toggle-choch');
-    const toggleOb = document.getElementById('toggle-ob');
-    const toggleFvg = document.getElementById('toggle-fvg');
+    // Toggle checkboxes & Master Layer Controls (Clean 0-layer chart on startup)
+    const LAYER_CHECKBOX_MAP = {
+      bos: document.getElementById('toggle-bos'),
+      choch: document.getElementById('toggle-choch'),
+      ob: document.getElementById('toggle-ob'),
+      fvg: document.getElementById('toggle-fvg'),
+      liq: document.getElementById('toggle-liq'),
+      kz: document.getElementById('toggle-kz'),
+      pd: document.getElementById('toggle-pd'),
+      smcMarkers: document.getElementById('toggle-smc-markers'),
+      orbRange: document.getElementById('toggle-orb-range'),
+      orbEvents: document.getElementById('toggle-orb-events')
+    };
 
-    if (toggleBos) {
-      toggleBos.addEventListener('change', (e) => {
-        activeToggles.bos = e.target.checked;
-        runAnalysis(currentTimeframe);
-      });
-    }
-    if (toggleChoch) {
-      toggleChoch.addEventListener('change', (e) => {
-        activeToggles.choch = e.target.checked;
-        runAnalysis(currentTimeframe);
-      });
-    }
-    if (toggleOb) {
-      toggleOb.addEventListener('change', (e) => {
-        activeToggles.ob = e.target.checked;
-        runAnalysis(currentTimeframe);
-      });
-    }
-    if (toggleFvg) {
-      toggleFvg.addEventListener('change', (e) => {
-        activeToggles.fvg = e.target.checked;
+    const btnToggleAllLayers = document.getElementById('btnToggleAllLayers');
+    const btnToggleSmcGroup = document.getElementById('btnToggleSmcGroup');
+    const btnToggleOrbGroup = document.getElementById('btnToggleOrbGroup');
+    const btnClearAllLayers = document.getElementById('btnClearAllLayers');
+    const chartToggleAllLayersBtn = document.getElementById('chartToggleAllLayersBtn');
+    const chartLayersPillIcon = document.getElementById('chartLayersPillIcon');
+    const chartLayersPillText = document.getElementById('chartLayersPillText');
+
+    const syncMasterLayerUI = () => {
+      for (const [key, inputEl] of Object.entries(LAYER_CHECKBOX_MAP)) {
+        if (inputEl) inputEl.checked = !!activeToggles[key];
+      }
+      const activeCount = ALL_VISUAL_LAYER_KEYS.filter(k => activeToggles[k]).length;
+      const totalCount = ALL_VISUAL_LAYER_KEYS.length;
+      const allActive = activeCount === totalCount;
+      const anyActive = activeCount > 0;
+      const smcActiveCount = SMC_VISUAL_LAYER_KEYS.filter(k => activeToggles[k]).length;
+      const orbActiveCount = ORB_VISUAL_LAYER_KEYS.filter(k => activeToggles[k]).length;
+
+      if (btnToggleAllLayers) {
+        btnToggleAllLayers.textContent = allActive
+          ? '🙈 Desactivar Todas las Capas'
+          : anyActive
+          ? `👁️ Activar Todas (${activeCount}/${totalCount} activas)`
+          : '👁️ Activar Todas las Capas';
+        btnToggleAllLayers.classList.toggle('is-active', allActive);
+      }
+
+      if (btnToggleSmcGroup) {
+        const allSmc = smcActiveCount === SMC_VISUAL_LAYER_KEYS.length;
+        btnToggleSmcGroup.textContent = allSmc ? '✓ SMC ON' : smcActiveCount > 0 ? `SMC (${smcActiveCount})` : '+ SMC';
+        btnToggleSmcGroup.classList.toggle('is-active', smcActiveCount > 0);
+      }
+
+      if (btnToggleOrbGroup) {
+        const allOrb = orbActiveCount === ORB_VISUAL_LAYER_KEYS.length;
+        btnToggleOrbGroup.textContent = allOrb ? '✓ ORB ON' : orbActiveCount > 0 ? `ORB (${orbActiveCount})` : '+ ORB';
+        btnToggleOrbGroup.classList.toggle('is-active', orbActiveCount > 0);
+      }
+
+      if (chartToggleAllLayersBtn && chartLayersPillText && chartLayersPillIcon) {
+        chartToggleAllLayersBtn.classList.toggle('has-active', anyActive);
+        if (allActive) {
+          chartLayersPillIcon.textContent = '🙈';
+          chartLayersPillText.textContent = 'Ocultar Capas';
+        } else if (anyActive) {
+          chartLayersPillIcon.textContent = '👁️';
+          chartLayersPillText.textContent = `Capas (${activeCount}) · Limpiar`;
+        } else {
+          chartLayersPillIcon.textContent = '👁️';
+          chartLayersPillText.textContent = 'Mostrar Capas';
+        }
+      }
+    };
+
+    const setLayerGroupState = (keys, nextValue) => {
+      for (const k of keys) {
+        activeToggles[k] = nextValue;
+      }
+      syncMasterLayerUI();
+      runAnalysis(currentTimeframe);
+    };
+
+    // Wire individual layer checkboxes
+    for (const [key, inputEl] of Object.entries(LAYER_CHECKBOX_MAP)) {
+      if (!inputEl) continue;
+      inputEl.checked = !!activeToggles[key];
+      inputEl.addEventListener('change', (e) => {
+        activeToggles[key] = e.target.checked;
+        syncMasterLayerUI();
         runAnalysis(currentTimeframe);
       });
     }
 
-    const toggleLiq = document.getElementById('toggle-liq');
-    const toggleKz  = document.getElementById('toggle-kz');
-
-    if (toggleLiq) {
-      toggleLiq.addEventListener('change', (e) => {
-        activeToggles.liq = e.target.checked;
-        runAnalysis(currentTimeframe);
-      });
-    }
-    if (toggleKz) {
-      toggleKz.addEventListener('change', (e) => {
-        activeToggles.kz = e.target.checked;
-        runAnalysis(currentTimeframe);
+    // Master sidebar button: Activates all if not all active; otherwise turns all off
+    if (btnToggleAllLayers) {
+      btnToggleAllLayers.addEventListener('click', () => {
+        const allOn = ALL_VISUAL_LAYER_KEYS.every(k => activeToggles[k]);
+        setLayerGroupState(ALL_VISUAL_LAYER_KEYS, !allOn);
       });
     }
 
-    // ORB Visual & Engine Coexistence Toggles
-    const toggleOrbRange = document.getElementById('toggle-orb-range');
-    const toggleOrbEvents = document.getElementById('toggle-orb-events');
+    // Floating quick pill on chart: If any layer is on -> clears chart immediately; if 0 layers -> turns all on
+    if (chartToggleAllLayersBtn) {
+      chartToggleAllLayersBtn.addEventListener('click', () => {
+        const anyOn = ALL_VISUAL_LAYER_KEYS.some(k => activeToggles[k]);
+        setLayerGroupState(ALL_VISUAL_LAYER_KEYS, !anyOn);
+      });
+    }
+
+    if (btnToggleSmcGroup) {
+      btnToggleSmcGroup.addEventListener('click', () => {
+        const allSmcOn = SMC_VISUAL_LAYER_KEYS.every(k => activeToggles[k]);
+        setLayerGroupState(SMC_VISUAL_LAYER_KEYS, !allSmcOn);
+      });
+    }
+
+    if (btnToggleOrbGroup) {
+      btnToggleOrbGroup.addEventListener('click', () => {
+        const allOrbOn = ORB_VISUAL_LAYER_KEYS.every(k => activeToggles[k]);
+        setLayerGroupState(ORB_VISUAL_LAYER_KEYS, !allOrbOn);
+      });
+    }
+
+    if (btnClearAllLayers) {
+      btnClearAllLayers.addEventListener('click', () => {
+        setLayerGroupState(ALL_VISUAL_LAYER_KEYS, false);
+      });
+    }
+
+    syncMasterLayerUI();
+
+    // Background Signal Engine Toggles (independent from visual clutter!)
     const toggleEngineSmc = document.getElementById('toggle-engine-smc');
     const toggleEngineOrb = document.getElementById('toggle-engine-orb');
     const toggleOrbStrictP1 = document.getElementById('toggle-orb-strict-p1');
@@ -2042,18 +2130,6 @@
       if (toggleOrbStrictP1) toggleOrbStrictP1.checked = savedOrbCfg.strictMacroFilter !== false;
     }
 
-    if (toggleOrbRange) {
-      toggleOrbRange.addEventListener('change', (e) => {
-        activeToggles.orbRange = e.target.checked;
-        runAnalysis(currentTimeframe);
-      });
-    }
-    if (toggleOrbEvents) {
-      toggleOrbEvents.addEventListener('change', (e) => {
-        activeToggles.orbEvents = e.target.checked;
-        runAnalysis(currentTimeframe);
-      });
-    }
     if (toggleEngineSmc) {
       toggleEngineSmc.addEventListener('change', (e) => {
         activeToggles.engineSmc = e.target.checked;
