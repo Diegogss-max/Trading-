@@ -1,6 +1,12 @@
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
+let nodemailer = null;
+try {
+  nodemailer = require('nodemailer');
+} catch (_) {
+  // Optional fallback if nodemailer is not installed
+}
 
 /**
  * Resolves the public base URL of the app from env or incoming HTTP request headers.
@@ -232,22 +238,56 @@ async function sendWelcomeEmail(recipientEmail, { req = null } = {}) {
     return { sent: false, provider: null, reason: 'invalid_email' };
   }
 
+  const gmailUser = (process.env.GMAIL_USER || '').trim();
+  const gmailPass = (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
   const resendKey = (process.env.RESEND_API_KEY || '').trim();
   const brevoKey = (process.env.BREVO_API_KEY || '').trim();
 
-  if (!resendKey && !brevoKey) {
-    console.log(`[WelcomeEmail] Omitido para ${cleanEmail}: configura RESEND_API_KEY o BREVO_API_KEY para activar el envío automático.`);
-    return { sent: false, provider: null, reason: 'missing_api_key' };
+  if (!gmailUser && !resendKey && !brevoKey) {
+    console.log(`[WelcomeEmail] Omitido para ${cleanEmail}: configura GMAIL_USER + GMAIL_APP_PASSWORD (o RESEND_API_KEY / BREVO_API_KEY) para activar el envío automático.`);
+    return { sent: false, provider: null, reason: 'missing_credentials' };
   }
 
   const baseUrl = resolveBaseUrl(req);
   const subject = 'Bienvenido a Forbes Secrets — Tu Acceso + Manual Oficial SMC/ORB (PDF)';
   const html = buildWelcomeHtml(cleanEmail, baseUrl);
-  const pdfBase64 = loadPdfBase64();
+  const pdfPath = path.join(__dirname, '..', 'public', 'SMC_Guide_Forbes_Secrets.pdf');
+  const hasLocalPdf = fs.existsSync(pdfPath);
+  const pdfBase64 = hasLocalPdf ? loadPdfBase64() : null;
   const attachmentFilename = 'Guia_Oficial_Forbes_Secrets_SMC_ORB.pdf';
 
   try {
-    // Option A: Resend REST API (https://api.resend.com/emails)
+    // Option 1 (Recommended without custom domain): Direct Gmail SMTP via App Password (500/day free, 0 KYC delay)
+    if (gmailUser && gmailPass && nodemailer) {
+      const transporter = nodemailer.createTransport({
+        host: 'smtp.gmail.com',
+        port: 465,
+        secure: true,
+        auth: {
+          user: gmailUser,
+          pass: gmailPass
+        }
+      });
+
+      const fromDisplay = (process.env.WELCOME_FROM_EMAIL || `"Forbes Secrets" <${gmailUser}>`).trim();
+      const mailOptions = {
+        from: fromDisplay,
+        to: cleanEmail,
+        subject,
+        html,
+        attachments: hasLocalPdf
+          ? [{ filename: attachmentFilename, path: pdfPath }]
+          : (/^https:\/\//i.test(baseUrl)
+              ? [{ filename: attachmentFilename, path: `${baseUrl}/SMC_Guide_Forbes_Secrets.pdf` }]
+              : [])
+      };
+
+      const info = await transporter.sendMail(mailOptions);
+      console.log(`[WelcomeEmail] Enviado vía Gmail SMTP a ${cleanEmail} (id: ${info && info.messageId})`);
+      return { sent: true, provider: 'gmail', id: info && info.messageId };
+    }
+
+    // Option 2: Resend REST API (https://api.resend.com/emails)
     if (resendKey) {
       const fromHeader = (process.env.WELCOME_FROM_EMAIL || 'Forbes Secrets <onboarding@resend.dev>').trim();
       const payload = {
