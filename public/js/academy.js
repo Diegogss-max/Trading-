@@ -971,8 +971,18 @@
     const pill = document.getElementById('headerRankPill');
     if (pill) pill.textContent = `${rk.icon} ${rk.name} · ${xp} XP`;
 
-    const tabMap = { tour: 'navTour', home: 'navHome', lesson: 'navHome', quiz: 'navHome', result: 'navHome', 'lab-click': 'navClick', 'lab-sim': 'navSim', 'lab-ui': 'navUi' };
-    ['navHome', 'navTour', 'navClick', 'navSim', 'navUi'].forEach((id) => {
+    const tabMap = {
+      tour: 'navTour',
+      home: 'navHome',
+      lesson: 'navHome',
+      quiz: 'navHome',
+      result: 'navHome',
+      practice: 'navPractice',
+      'lab-click': 'navPractice',
+      'lab-sim': 'navPractice',
+      'lab-ui': 'navPractice'
+    };
+    ['navTour', 'navHome', 'navPractice'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.classList.toggle('active-tab', tabMap[view.name] === id);
     });
@@ -1003,14 +1013,13 @@
     let h = `<section class="hero">
       <div class="hero-top">
         <div>
-          <h1>🎓 Centro de Entrenamiento Forbes Secrets</h1>
-          <button class="ac-btn gold" data-act="tour" style="margin-bottom:12px">🎬 Ver video explicativo (2 min)</button>
-          <p>Aprende desde cero y sin tecnicismos intimidantes cómo funcionan <b>SMC + ICT</b>, <b>ORB 15m▸5m▸1m</b> y el <b>Chartismo / Patrones de Velas</b>. Practica en los simuladores interactivos y pasa al <b>gráfico oficial de 1.000 velas</b> listo para dominar el mercado.</p>
+          <h1>📚 Ruta de Aprendizaje Forbes Secrets</h1>
+          <p>Domina paso a paso y sin tecnicismos intimidantes cómo funcionan <b>SMC + ICT</b>, <b>ORB 15m▸5m▸1m</b> y el <b>Chartismo / Patrones de Velas</b>. Completa las 12 lecciones teóricas aquí y pon a prueba tus reflejos en la sección <b>Actividades de Práctica</b> del menú superior.</p>
         </div>
         <div class="stats-strip">
           <div class="stat-box"><div class="val" style="color:#ffd700">${xp}</div><div class="lbl">Puntos XP</div></div>
           <div class="stat-box"><div class="val" style="color:#3fb950">${mDone}/${modules.length}</div><div class="lbl">Lecciones</div></div>
-          <div class="stat-box"><div class="val" style="color:#00e5ff">${lDone}/3</div><div class="lbl">Simuladores</div></div>
+          <div class="stat-box"><div class="val" style="color:#00e5ff">${lDone}/3</div><div class="lbl">Prácticas</div></div>
         </div>
       </div>
       <div class="progress-wrap">
@@ -1040,48 +1049,11 @@
           <h2>Operador Certificado</h2>
           <p>Tu insignia dorada ya está activa en la barra superior del terminal oficial.</p>
         </div>
-        <a class="ac-btn gold" href="dashboard.html">Ir al Terminal →</a>
+        <a class="ac-btn gold" href="dashboard.html">Ir al Gráfico 1000 Velas →</a>
       </div>`;
     }
 
-    // Sección destacada: 3 Laboratorios Dinámicos
-    const l = progress.labs || {};
-    const simCompleted = Object.keys(l.simDone || {}).length;
-    h += `<div class="section-head">
-      <div class="track-title">🎮 Simuladores y Actividades Dinámicas (Práctica sin Riesgo)</div>
-      <div class="track-sub">Entrena el ojo y tus decisiones antes de operar dinero real</div>
-    </div>
-    <div class="labs-grid">
-      <div class="lab-card">
-        <span class="lab-tag">Actividad Visual · 6 Retos</span>
-        <h3>🎯 Caza en el Gráfico</h3>
-        <p>Toca directamente sobre el gráfico dónde está escondido el Order Block, el FVG, el barrido de liquidez, la Pin Bar, el Neckline o tu Stop Loss.</p>
-        <div class="lab-foot">
-          <span class="badge ${l.clickDone ? 'ok' : ''}">${l.clickDone ? `✓ Superado (${l.clickBest}/6)` : `Récord: ${l.clickBest || 0}/6`}</span>
-          <button class="ac-btn primary" data-act="lab-click">Jugar ahora →</button>
-        </div>
-      </div>
-      <div class="lab-card sim">
-        <span class="lab-tag">Simulador Replay · 3 Misiones</span>
-        <h3>🕯️ Simulador Vela a Vela</h3>
-        <p>Avanza el mercado vela por vela como en la vida real. Decide si esperar con paciencia o disparar LONG / SHORT en el momento exacto sin caer en trampas.</p>
-        <div class="lab-foot">
-          <span class="badge ${simCompleted >= 2 ? 'ok' : ''}">${simCompleted}/${simScenarios.length} misiones ganadas</span>
-          <button class="ac-btn primary" data-act="lab-sim">Iniciar replay →</button>
-        </div>
-      </div>
-      <div class="lab-card ui">
-        <span class="lab-tag">Lectura de Terminal · 5 Casos</span>
-        <h3>🖥️ Entrenador de la Interfaz</h3>
-        <p>Aprende a leer en 5 segundos las tarjetas P1▸P2▸P3, el semáforo de factibilidad y el Escudo Macroeconómico exactamente como aparecen en el dashboard.</p>
-        <div class="lab-foot">
-          <span class="badge ${l.uiDone ? 'ok' : ''}">${l.uiDone ? `✓ Dominado (${l.uiBest}/5)` : `Récord: ${l.uiBest || 0}/5`}</span>
-          <button class="ac-btn primary" data-act="lab-ui">Entrenar UI →</button>
-        </div>
-      </div>
-    </div>`;
-
-    // Módulos por ruta
+    // Módulos por ruta (exclusivamente en Ruta; las Actividades de Práctica viven en su propia pestaña)
     tracks.forEach((t) => {
       h += `<div class="section-head"><div class="track-title">${esc(t)}</div></div><div class="grid">`;
       modules.filter((m) => m.track === t).forEach((m) => {
@@ -1167,10 +1139,68 @@
         : '<button class="ac-btn primary" data-act="exam">Reintentar Certificación</button>';
     } else {
       if (!pass) h += `<button class="ac-btn" data-act="open" data-id="${v.id}">Repasar explicación</button><button class="ac-btn primary" data-act="startquiz">Intentar de nuevo</button>`;
-      else h += '<button class="ac-btn primary" data-act="home">Continuar mi ruta →</button><button class="ac-btn" data-act="lab-click">🎯 Probar Caza en Gráfico</button>';
+      else h += '<button class="ac-btn primary" data-act="home">Continuar mi Ruta →</button><button class="ac-btn" data-act="practice">🎮 Ir a Actividades de Práctica</button>';
     }
-    h += '<button class="ac-btn" data-act="home">🏠 Inicio</button></div></div>';
+    h += '<button class="ac-btn" data-act="home">📚 Ruta</button></div></div>';
     return h;
+  }
+
+  // ============================================================
+  // VISTA DEDICADA: ACTIVIDADES DE PRÁCTICA (Separada de Ruta)
+  // ============================================================
+  function viewPracticeHub() {
+    const l = progress.labs || {};
+    const lDone = labsDoneCount();
+    const simCompleted = Object.keys(l.simDone || {}).length;
+    const xp = calcXP();
+
+    return `
+      <section class="hero">
+        <div class="hero-top">
+          <div>
+            <h1>🎮 Actividades de Práctica &amp; Simuladores</h1>
+            <p>Pon a prueba lo aprendido en la <b>Ruta</b> sin arriesgar un solo dólar. Elige cualquiera de los <b>3 laboratorios interactivos</b> para entrenar tu ojo visual, tu paciencia vela a vela y tu velocidad leyendo el terminal real.</p>
+          </div>
+          <div class="stats-strip">
+            <div class="stat-box"><div class="val" style="color:#00e5ff">${lDone}/3</div><div class="lbl">Superados</div></div>
+            <div class="stat-box"><div class="val" style="color:#3fb950">${simCompleted}/${simScenarios.length}</div><div class="lbl">Misiones Replay</div></div>
+            <div class="stat-box"><div class="val" style="color:#ffd700">${xp}</div><div class="lbl">XP Total</div></div>
+          </div>
+        </div>
+      </section>
+
+      <div class="labs-grid">
+        <div class="lab-card">
+          <span class="lab-tag">1 · Actividad Visual · 6 Retos</span>
+          <h3>🎯 Caza en el Gráfico</h3>
+          <p>Toca directamente sobre las velas dónde está escondido el Order Block, el Fair Value Gap (FVG), el barrido de liquidez, la Pin Bar, el Neckline o el nivel exacto de Stop Loss.</p>
+          <div class="lab-foot">
+            <span class="badge ${l.clickDone ? 'ok' : ''}">${l.clickDone ? `✓ Superado (${l.clickBest}/6)` : `Récord: ${l.clickBest || 0}/6`}</span>
+            <button class="ac-btn primary" data-act="lab-click">Jugar Caza en Gráfico →</button>
+          </div>
+        </div>
+
+        <div class="lab-card sim">
+          <span class="lab-tag">2 · Simulador Replay · ${simScenarios.length} Misiones</span>
+          <h3>🕯️ Simulador Vela a Vela</h3>
+          <p>Avanza el mercado vela por vela igual que en una sesión en vivo. Decide cuándo esperar con disciplina y cuándo disparar LONG o SHORT respetando el contexto P1 Macro.</p>
+          <div class="lab-foot">
+            <span class="badge ${simCompleted >= 2 ? 'ok' : ''}">${simCompleted}/${simScenarios.length} misiones ganadas</span>
+            <button class="ac-btn primary" data-act="lab-sim">Abrir Simulador →</button>
+          </div>
+        </div>
+
+        <div class="lab-card ui">
+          <span class="lab-tag">3 · Lectura de Terminal · ${uiCases.length} Casos</span>
+          <h3>🖥️ Entrenador de la Interfaz</h3>
+          <p>Entrena con réplicas exactas del Dashboard oficial: evalúa en segundos las tarjetas P1▸P2▸P3, el semáforo de factibilidad y las alertas de riesgo macroeconómico.</p>
+          <div class="lab-foot">
+            <span class="badge ${l.uiDone ? 'ok' : ''}">${l.uiDone ? `✓ Dominado (${l.uiBest}/${uiCases.length})` : `Récord: ${l.uiBest || 0}/${uiCases.length}`}</span>
+            <button class="ac-btn primary" data-act="lab-ui">Abrir Entrenador →</button>
+          </div>
+        </div>
+      </div>
+    `;
   }
 
   // ============================================================
@@ -1189,7 +1219,7 @@
         <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
           <button class="ac-btn primary" data-act="lab-click">🔄 Jugar otra vez</button>
           <button class="ac-btn" data-act="lab-sim">🕯️ Ir al Simulador Vela a Vela →</button>
-          <button class="ac-btn" data-act="home">🏠 Volver a la Ruta</button>
+          <button class="ac-btn" data-act="practice">🎮 Volver a Actividades</button>
         </div>
       </div>`;
     }
@@ -1212,11 +1242,11 @@
       ${answered ? `
         <div class="why ${isOk ? 'good' : 'bad'}"><b>${isOk ? '✅ ¡Blanco perfecto!' : '❌ Zona incorrecta.'}</b> ${esc(isOk ? ch.whyOk : ch.whyBad)}</div>
         <div class="nav-row">
-          <button class="ac-btn" data-act="home">← Volver</button>
+          <button class="ac-btn" data-act="practice">← Volver a Actividades</button>
           <button class="ac-btn primary" data-act="next-click">${view.i === clickChallenges.length - 1 ? 'Ver puntaje final →' : 'Siguiente desafío →'}</button>
         </div>
       ` : `
-        <div class="nav-row"><button class="ac-btn" data-act="home">← Volver a la Ruta</button><span class="mut" style="font-size:12.5px">Haz clic sobre el recuadro correcto dentro del gráfico para responder.</span></div>
+        <div class="nav-row"><button class="ac-btn" data-act="practice">← Volver a Actividades</button><span class="mut" style="font-size:12.5px">Haz clic sobre el recuadro correcto dentro del gráfico para responder.</span></div>
       `}
     </div>`;
   }
@@ -1268,7 +1298,7 @@
     const atEnd = view.step >= sc.candles.length - 1;
 
     return `<div class="panel">
-      <div class="crumb"><span>🕯️ Simulador Vela a Vela (Replay Educativo)</span><span>Vela ${view.step + 1} de ${sc.candles.length}</span></div>
+      <div class="crumb"><span><button class="ac-btn" data-act="practice" style="padding:4px 10px;font-size:11.5px;margin-right:8px;">← Actividades</button>🕯️ Simulador Vela a Vela (Replay Educativo)</span><span>Vela ${view.step + 1} de ${sc.candles.length}</span></div>
       <div class="sim-scen-tabs">${tabs}</div>
       <h2>${esc(sc.title)}</h2>
       <p class="mut" style="margin:4px 0 12px">${esc(sc.brief)}</p>
@@ -1319,9 +1349,9 @@
           ? 'Sabes distinguir una señal institucional A+ de una entrada tardía por FOMO, una alerta en contra de P1 o un día peligroso de noticias macro.'
           : 'Vuelve a probar los 5 casos para dominar el semáforo de Factibilidad y la jerarquía P1▸P2▸P3.'}</p>
         <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
-          <a class="ac-btn gold" href="dashboard.html">📈 Ir al Gráfico Oficial de 1.000 Velas</a>
+          <a class="ac-btn gold" href="dashboard.html">📈 Ir al Gráfico 1000 Velas</a>
           <button class="ac-btn primary" data-act="lab-ui">🔄 Repetir casos</button>
-          <button class="ac-btn" data-act="home">🏠 Volver a la Ruta</button>
+          <button class="ac-btn" data-act="practice">🎮 Volver a Actividades</button>
         </div>
       </div>`;
     }
@@ -1395,10 +1425,10 @@
           <b>${view.picked === c.correct ? '✅ ¡Decisión Profesional!' : '❌ Ojo con ese detalle:'}</b> ${esc(c.why)}
         </div>
         <div class="nav-row">
-          <button class="ac-btn" data-act="home">← Volver</button>
+          <button class="ac-btn" data-act="practice">← Volver a Actividades</button>
           <button class="ac-btn primary" data-act="next-ui">${view.i === uiCases.length - 1 ? 'Ver resultado →' : 'Siguiente caso →'}</button>
         </div>
-      ` : ''}
+      ` : `<div class="nav-row"><button class="ac-btn" data-act="practice">← Volver a Actividades</button></div>`}
     </div>`;
   }
 
@@ -1471,7 +1501,8 @@
     const el = app();
     if (!el) return;
     if (view.name === 'tour') { el.innerHTML = viewTour(); tourSchedule(); return; }
-    if (view.name === 'lesson') el.innerHTML = viewLesson();
+    if (view.name === 'practice') el.innerHTML = viewPracticeHub();
+    else if (view.name === 'lesson') el.innerHTML = viewLesson();
     else if (view.name === 'quiz') el.innerHTML = viewQuiz();
     else if (view.name === 'result') el.innerHTML = viewResult();
     else if (view.name === 'lab-click') el.innerHTML = viewLabClick();
@@ -1562,6 +1593,7 @@
     const act = t.dataset.act;
 
     if (act === 'home') view = { name: 'home' };
+    else if (act === 'practice') view = { name: 'practice' };
     else if (act === 'tour') view = { name: 'tour', i: 0, playing: true, voice: false };
     else if (act === 'tour-toggle') {
       if (!view.playing && view.i === tourScenes.length - 1) view.i = 0;

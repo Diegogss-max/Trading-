@@ -2006,6 +2006,7 @@
         btn.classList.add('active');
         currentTimeframe = btn.dataset.tf;
         _inspectedLabTrade = null;
+        syncInspectedCaseBannerUI();
         clearDrawnObjects();
         candleSeries.setMarkers([]);
         displayTimeframe(currentTimeframe);
@@ -3797,6 +3798,71 @@
     renderBacktestResults(report);
   }
 
+  function syncInspectedCaseBannerUI() {
+    const banner = document.getElementById('inspectedCaseBanner');
+    const infoEl = document.getElementById('inspectedCaseInfo');
+    if (!banner || !infoEl) return;
+
+    if (!_inspectedLabTrade || _inspectedLabTrade.timeframe !== currentTimeframe) {
+      banner.style.display = 'none';
+      return;
+    }
+
+    const it = _inspectedLabTrade;
+    const recent = (_lastBacktestReport && _lastBacktestReport.liveEvidence && _lastBacktestReport.liveEvidence.analogues)
+      ? (_lastBacktestReport.liveEvidence.analogues.recentTrades || [])
+      : [];
+    const total = recent.length;
+    const posTxt = typeof it.caseIndex === 'number' && total > 0 ? ` (${it.caseIndex + 1}/${total})` : '';
+    const isWin = it.result === 'win';
+    const resTxt = `${isWin ? '✅' : '❌'} ${it.rMultiple >= 0 ? '+' : ''}${it.rMultiple}R`;
+    const dirCol = it.type === 'long' ? '#00e676' : '#ff7b72';
+
+    infoEl.innerHTML = `🔬 <b>Caso${posTxt}:</b> <span style="color:${dirCol};font-weight:800;">${it.type.toUpperCase()}</span> · ${it.triggerLabel.split(' (')[0]} · <span style="color:var(--text-muted);">${it.entryTimeCL} CL</span> · <b style="color:${isWin ? '#00e676' : '#ff7b72'};">${resTxt}</b>`;
+    banner.style.display = 'inline-flex';
+  }
+
+  window.clearInspectedLabTrade = function (opts = {}) {
+    if (!_inspectedLabTrade) return;
+    _inspectedLabTrade = null;
+    syncInspectedCaseBannerUI();
+    runAnalysis(currentTimeframe);
+
+    // Smoothly return chart viewport back to live right-edge candles unless suppressed
+    if (!opts.keepViewport && chart) {
+      const candles = candleData[currentTimeframe] || [];
+      if (candles.length > 200) {
+        chart.timeScale().setVisibleLogicalRange({
+          from: Math.max(0, candles.length - 180),
+          to: candles.length + 6
+        });
+      } else if (candles.length > 0) {
+        chart.timeScale().fitContent();
+      }
+    }
+
+    if (_lastBacktestReport) {
+      renderBacktestResults(_lastBacktestReport);
+    }
+  };
+
+  window.stepInspectedLabTrade = function (delta) {
+    if (!_lastBacktestReport || !_lastBacktestReport.liveEvidence) return;
+    const recent = _lastBacktestReport.liveEvidence.analogues.recentTrades || [];
+    if (recent.length === 0) return;
+    const curIdx = _inspectedLabTrade && typeof _inspectedLabTrade.caseIndex === 'number' ? _inspectedLabTrade.caseIndex : 0;
+    const nextIdx = (curIdx + delta + recent.length) % recent.length;
+    window.inspectLabTradeOnChart(nextIdx);
+  };
+
+  window.reopenLabCasesModal = function () {
+    const labModalOverlay = document.getElementById('labModalOverlay');
+    if (labModalOverlay) {
+      labModalOverlay.classList.add('visible');
+      if (_lastBacktestReport) renderBacktestResults(_lastBacktestReport);
+    }
+  };
+
   window.inspectLabTradeOnChart = function (tradeIdx) {
     if (!_lastBacktestReport || !_lastBacktestReport.liveEvidence) return;
     const recent = _lastBacktestReport.liveEvidence.analogues.recentTrades || [];
@@ -3804,7 +3870,19 @@
     if (!t) return;
 
     const targetTf = _lastBacktestReport.timeframe || '15m';
-    _inspectedLabTrade = { ...t, timeframe: targetTf };
+
+    // Toggle OFF if user clicks the same active case button again!
+    if (
+      _inspectedLabTrade &&
+      _inspectedLabTrade.entryTime === t.entryTime &&
+      _inspectedLabTrade.type === t.type &&
+      _inspectedLabTrade.timeframe === targetTf
+    ) {
+      window.clearInspectedLabTrade();
+      return;
+    }
+
+    _inspectedLabTrade = { ...t, timeframe: targetTf, caseIndex: tradeIdx };
 
     // Close modal & mobile hub if open so user sees the chart immediately
     const labModalOverlay = document.getElementById('labModalOverlay');
@@ -3824,6 +3902,9 @@
     } else {
       runAnalysis(currentTimeframe);
     }
+
+    syncInspectedCaseBannerUI();
+    renderBacktestResults(_lastBacktestReport);
 
     // Scroll chart timeScale smoothly around the inspected historical setup
     const candles = candleData[targetTf] || [];
@@ -3901,8 +3982,13 @@
 
       const recentCasesMini = (ev.analogues.recentTrades || []).slice(0, 4).map((t, idx) => {
         const isWin = t.result === 'win';
+        const isCurrentlyInspected =
+          _inspectedLabTrade &&
+          _inspectedLabTrade.entryTime === t.entryTime &&
+          _inspectedLabTrade.type === t.type &&
+          _inspectedLabTrade.timeframe === report.timeframe;
         return `
-          <div class="lab-case-mini-row">
+          <div class="lab-case-mini-row ${isCurrentlyInspected ? 'is-inspected' : ''}">
             <div>
               <span class="lab-case-dir ${t.type}">${t.type === 'long' ? '↑ LONG' : '↓ SHORT'}</span>
               <span style="font-size:10.5px;color:var(--text-secondary);">${t.triggerLabel.split(' (')[0]}</span>
@@ -3912,7 +3998,9 @@
               <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;font-weight:700;color:${isWin ? '#00e676' : '#ff7b72'};">
                 ${isWin ? '✅' : '❌'} ${t.rMultiple >= 0 ? '+' : ''}${t.rMultiple}R
               </span>
-              <button type="button" class="btn-jump-chart" onclick="window.inspectLabTradeOnChart(${idx})" title="Saltar a esta vela en el gráfico">📍 Ver</button>
+              <button type="button" class="btn-jump-chart ${isCurrentlyInspected ? 'is-active' : ''}" onclick="window.inspectLabTradeOnChart(${idx})" title="${isCurrentlyInspected ? 'Desmarcar este caso del gráfico' : 'Saltar a esta vela en el gráfico'}">
+                ${isCurrentlyInspected ? '✕ Salir' : '📍 Ver'}
+              </button>
             </div>
           </div>
         `;
@@ -3959,7 +4047,10 @@
         <!-- Verifiable Past Setups on Chart -->
         ${recentCasesMini ? `
           <div class="lab-playbook-card">
-            <div class="lab-card-subtitle">🔎 Casos Reales Recientes (Compruébalos en el Gráfico)</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;">
+              <div class="lab-card-subtitle" style="margin-bottom:0;">🔎 Casos Reales Recientes</div>
+              ${_inspectedLabTrade ? `<button type="button" class="btn-case-exit-mini" onclick="window.clearInspectedLabTrade()">✕ Salir del caso</button>` : ''}
+            </div>
             <div class="lab-cases-mini-list">${recentCasesMini}</div>
           </div>
         ` : ''}
@@ -4009,8 +4100,13 @@
 
       const recentFullHtml = (ev.analogues.recentTrades || []).map((t, idx) => {
         const isWin = t.result === 'win';
+        const isCurrentlyInspected =
+          _inspectedLabTrade &&
+          _inspectedLabTrade.entryTime === t.entryTime &&
+          _inspectedLabTrade.type === t.type &&
+          _inspectedLabTrade.timeframe === report.timeframe;
         return `
-          <tr>
+          <tr style="${isCurrentlyInspected ? 'background:rgba(255, 215, 0, 0.09);' : ''}">
             <td class="mono-cell" style="font-size:11px;">${t.entryTimeCL} CL</td>
             <td><span class="lab-case-dir ${t.type}">${t.type === 'long' ? '↑ LONG' : '↓ SHORT'}</span></td>
             <td>${t.triggerLabel}</td>
@@ -4020,7 +4116,9 @@
               ${isWin ? '✅ Ganó' : '❌ Perdió'} (${t.rMultiple >= 0 ? '+' : ''}${t.rMultiple}R)
             </td>
             <td>
-              <button type="button" class="btn-jump-chart" onclick="window.inspectLabTradeOnChart(${idx})">📍 Ver en gráfico</button>
+              <button type="button" class="btn-jump-chart ${isCurrentlyInspected ? 'is-active' : ''}" onclick="window.inspectLabTradeOnChart(${idx})">
+                ${isCurrentlyInspected ? '✕ Dejar de ver' : '📍 Ver en gráfico'}
+              </button>
             </td>
           </tr>
         `;
@@ -4151,7 +4249,10 @@
         <!-- STEP 3: VERIFIABLE REAL PAST SETUPS ON THE CHART -->
         ${recentFullHtml ? `
           <div class="lab-section-panel" style="margin-top:14px;">
-            <h4 class="lab-panel-heading">3. Casos Reales Ocurridos en Condiciones Similares (Haz clic en "Ver en gráfico" para inspeccionar las velas)</h4>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+              <h4 class="lab-panel-heading" style="margin-bottom:0;">3. Casos Reales Ocurridos en Condiciones Similares (Haz clic en "Ver en gráfico" para inspeccionar las velas)</h4>
+              ${_inspectedLabTrade ? `<button type="button" class="btn-case-exit" onclick="window.clearInspectedLabTrade()">✕ Desmarcar caso activo del gráfico</button>` : ''}
+            </div>
             <div style="overflow-x:auto;">
               <table class="bt-comp-table">
                 <thead>

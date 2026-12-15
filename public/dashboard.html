@@ -225,13 +225,23 @@
     <div class="main-content">
       <div class="chart-container-wrapper"
         style="flex: 1; height: 100%; position: relative; display: flex; flex-direction: column; overflow: hidden;">
-        <!-- Quick Floating Layers Toggle Pill on Chart -->
+        <!-- Quick Floating Layers Toggle Pill & Active Case Study Banner on Chart -->
         <div class="chart-layers-quickbar" id="chartLayersQuickbar">
           <button type="button" class="btn-chart-layers-pill" id="chartToggleAllLayersBtn"
             title="Activa las capas esenciales (Order Blocks + FVGs + ORB High/Low) o limpia todas las capas activas">
             <span id="chartLayersPillIcon">👁️</span>
             <span id="chartLayersPillText">Capas Esenciales</span>
           </button>
+
+          <div class="inspected-case-banner" id="inspectedCaseBanner" style="display:none;">
+            <span class="inspected-case-info" id="inspectedCaseInfo">🔬 Caso en estudio</span>
+            <div class="inspected-case-actions">
+              <button type="button" class="btn-case-nav" onclick="window.stepInspectedLabTrade(-1)" title="Caso anterior">◀</button>
+              <button type="button" class="btn-case-nav" onclick="window.stepInspectedLabTrade(1)" title="Siguiente caso">▶</button>
+              <button type="button" class="btn-case-pick" onclick="window.reopenLabCasesModal()" title="Abrir lista para elegir otro caso de estudio">🔬 Otro caso</button>
+              <button type="button" class="btn-case-exit" onclick="window.clearInspectedLabTrade()" title="Desmarcar este caso y volver a las velas actuales en vivo">✕ Salir del caso</button>
+            </div>
+          </div>
         </div>
         <div class="chart-container" id="chartContainer" style="flex: 1; height: 100%;"></div>
         <div class="chart-container" id="vooChartContainer" style="display: none; flex: 1; height: 100%;">

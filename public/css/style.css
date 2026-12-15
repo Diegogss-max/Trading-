@@ -4516,6 +4516,111 @@ body {
   color: #fff;
 }
 
+/* =========================================================================
+   FLOATING INSPECTED HISTORICAL CASE STUDY BAR ON CHART
+   ========================================================================= */
+.chart-layers-quickbar {
+  flex-wrap: wrap;
+  max-width: calc(100% - 90px);
+}
+
+.inspected-case-banner {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: rgba(18, 16, 8, 0.92);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 215, 0, 0.48);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.inspected-case-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.inspected-case-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.btn-case-nav,
+.btn-case-pick,
+.btn-case-exit,
+.btn-case-exit-mini {
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.btn-case-nav {
+  padding: 3px 7px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: var(--text-secondary);
+}
+
+.btn-case-nav:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+.btn-case-pick {
+  padding: 3px 8px;
+  background: rgba(88, 166, 255, 0.16);
+  border: 1px solid rgba(88, 166, 255, 0.4);
+  color: #58a6ff;
+}
+
+.btn-case-pick:hover {
+  background: rgba(88, 166, 255, 0.28);
+  color: #fff;
+}
+
+.btn-case-exit,
+.btn-case-exit-mini {
+  padding: 3px 9px;
+  background: rgba(248, 81, 73, 0.16);
+  border: 1px solid rgba(248, 81, 73, 0.45);
+  color: #ff7b72;
+}
+
+.btn-case-exit:hover,
+.btn-case-exit-mini:hover {
+  background: rgba(248, 81, 73, 0.3);
+  color: #fff;
+}
+
+.lab-case-mini-row.is-inspected {
+  border-color: rgba(255, 215, 0, 0.55);
+  background: rgba(255, 215, 0, 0.08);
+}
+
+.btn-jump-chart.is-active {
+  background: rgba(248, 81, 73, 0.16);
+  border-color: rgba(248, 81, 73, 0.45);
+  color: #ff7b72;
+}
+
+.btn-jump-chart.is-active:hover {
+  background: rgba(248, 81, 73, 0.28);
+  color: #fff;
+}
+
+
 
 
 
