@@ -8,6 +8,28 @@ try {
   // Optional fallback if nodemailer is not installed
 }
 
+// Lightweight local .env loader (never committed to git; Vercel uses native env vars)
+(function loadLocalDotEnv() {
+  try {
+    const envPath = path.join(__dirname, '..', '.env');
+    if (!fs.existsSync(envPath)) return;
+    const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = trimmed.slice(0, eqIdx).trim();
+      const val = trimmed.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
+      if (key && process.env[key] === undefined) {
+        process.env[key] = val;
+      }
+    }
+  } catch (_) {
+    // ignore local .env read errors
+  }
+})();
+
 /**
  * Resolves the public base URL of the app from env or incoming HTTP request headers.
  */
@@ -25,7 +47,7 @@ function resolveBaseUrl(req) {
       return `${proto}://${host}`.replace(/\/+$/, '');
     }
   }
-  return 'https://trading-forbes.vercel.app';
+  return 'https://trading-seven-ochre.vercel.app';
 }
 
 /**
