@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { sendWelcomeEmail } = require('../server/welcomeEmail');
 
 module.exports = async (req, res) => {
   // CORS Headers
@@ -19,13 +20,15 @@ module.exports = async (req, res) => {
   }
 
   try {
-    const { email } = req.body;
+    const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+    const { email } = body;
     if (!email || !email.includes('@')) {
       res.status(400).json({ error: 'Email inválido o no suministrado' });
       return;
     }
 
-    console.log(`[MVP VALIDATION] Nuevo lead registrado en Vercel: ${email}`);
+    const normalizedEmail = email.trim().toLowerCase();
+    console.log(`[MVP VALIDATION] Nuevo lead registrado en Vercel: ${normalizedEmail}`);
 
     // On Vercel serverless, we can write to /tmp as a transient storage
     const leadsPath = path.join('/tmp', 'leads.json');
@@ -40,10 +43,10 @@ module.exports = async (req, res) => {
       }
     }
 
-    const exists = leads.some(lead => lead.email.toLowerCase() === email.toLowerCase());
+    const exists = leads.some(lead => lead.email.toLowerCase() === normalizedEmail);
     if (!exists) {
       leads.push({
-        email: email.toLowerCase(),
+        email: normalizedEmail,
         timestamp: new Date().toISOString()
       });
       try {
@@ -53,10 +56,18 @@ module.exports = async (req, res) => {
       }
     }
 
+    // Dispatch automated Welcome Email + PDF Guide attachment if RESEND_API_KEY or BREVO_API_KEY is set
+    let emailResult = { sent: false, reason: 'already_registered_in_instance' };
+    if (!exists || process.env.WELCOME_EMAIL_ALWAYS_SEND === 'true') {
+      emailResult = await sendWelcomeEmail(normalizedEmail, { req });
+    }
+
     res.status(200).json({ 
       success: true, 
       message: 'Lead registrado exitosamente en Vercel',
-      email: email
+      email: normalizedEmail,
+      welcomeEmailSent: Boolean(emailResult && emailResult.sent),
+      welcomeEmailProvider: (emailResult && emailResult.provider) || null
     });
   } catch (err) {
     console.error('Error in Vercel register-lead serverless function:', err.message);

@@ -84,8 +84,8 @@
       submitBtn.innerHTML = 'Procesando acceso... ⏳';
 
       try {
-        // 1. Register lead in backend API
-        let apiSuccess = false;
+        // 1. Register lead in backend API (+ trigger automated welcome email if configured)
+        let welcomeEmailSent = false;
         try {
           const resp = await fetch('/api/register-lead', {
             method: 'POST',
@@ -94,8 +94,9 @@
           });
 
           if (resp.ok) {
-            apiSuccess = true;
-            console.log('Lead registered in backend.');
+            const payload = await resp.json().catch(() => ({}));
+            welcomeEmailSent = Boolean(payload.welcomeEmailSent);
+            console.log('Lead registered in backend.', payload);
           } else {
             console.warn('Backend API registration failed, falling back to local simulation.');
           }
@@ -111,7 +112,9 @@
         triggerPdfDownload();
 
         // 4. Success onboarding transition
-        submitBtn.innerHTML = '¡Acceso Concedido! 📖';
+        submitBtn.innerHTML = welcomeEmailSent
+          ? '¡Acceso Concedido! Guía + Correo Enviados ✉️'
+          : '¡Acceso Concedido! Descargando Manual Oficial 📖';
         submitBtn.style.background = 'linear-gradient(135deg, #3fb950, #2ea043)';
         submitBtn.style.color = '#fff';
 
@@ -140,7 +143,7 @@
   function triggerPdfDownload() {
     const link = document.createElement('a');
     link.href = './SMC_Guide_Forbes_Secrets.pdf';
-    link.download = 'SMC_Guide_Forbes_Secrets.pdf';
+    link.download = 'Guia_Oficial_Forbes_Secrets_SMC_ORB.pdf';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

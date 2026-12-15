@@ -20,6 +20,7 @@ const { TradeSimulator } = require('./simulator');
 const { getMacroNews } = require('./news');
 const { getNewsSentinelReport, applyNewsConfluenceToSignal } = require('./newsSentinel');
 const { BacktestLab, loadServerLearnedRules, saveServerLearnedRules, runServerBacktest } = require('./backtester');
+const { sendWelcomeEmail } = require('./welcomeEmail');
 
 const app = express();
 const server = http.createServer(app);
@@ -34,14 +35,15 @@ const simulator = new TradeSimulator();
 app.use(express.static(path.join(__dirname, '..', 'public')));
 app.use(express.json());
 
-// API endpoint to capture and save early access leads (MVP Validation)
-app.post('/api/register-lead', (req, res) => {
+// API endpoint to capture and save early access leads + send Welcome Email (MVP Validation)
+app.post('/api/register-lead', async (req, res) => {
   try {
-    const { email } = req.body;
+    const { email } = req.body || {};
     if (!email || !email.includes('@')) {
       return res.status(400).json({ error: 'Email inválido o no suministrado' });
     }
 
+    const normalizedEmail = email.trim().toLowerCase();
     const leadsPath = path.join(__dirname, '..', 'leads.json');
     let leads = [];
     if (fs.existsSync(leadsPath)) {
@@ -54,16 +56,26 @@ app.post('/api/register-lead', (req, res) => {
     }
 
     // Check if duplicate
-    const exists = leads.some(lead => lead.email.toLowerCase() === email.toLowerCase());
+    const exists = leads.some(lead => lead.email.toLowerCase() === normalizedEmail);
     if (!exists) {
       leads.push({
-        email: email.toLowerCase(),
+        email: normalizedEmail,
         timestamp: new Date().toISOString()
       });
       fs.writeFileSync(leadsPath, JSON.stringify(leads, null, 2), 'utf8');
     }
 
-    res.status(200).json({ success: true, message: 'Lead registrado exitosamente' });
+    let emailResult = { sent: false, reason: 'already_registered' };
+    if (!exists || process.env.WELCOME_EMAIL_ALWAYS_SEND === 'true') {
+      emailResult = await sendWelcomeEmail(normalizedEmail, { req });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Lead registrado exitosamente',
+      welcomeEmailSent: Boolean(emailResult && emailResult.sent),
+      welcomeEmailProvider: (emailResult && emailResult.provider) || null
+    });
   } catch (err) {
     console.error('Error en /api/register-lead:', err.message);
     res.status(500).json({ error: 'Error interno al registrar el correo' });
