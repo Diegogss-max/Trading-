@@ -53,9 +53,12 @@ const RSS_SOURCES = [
   {
     name: 'GoogleNewsMacro',
     channel: 'indirect',
-    url: 'https://news.google.com/rss/search?q=%22Federal+Reserve%22+OR+CPI+OR+%22interest+rates%22+OR+DXY+OR+Nasdaq+when:1d&hl=en-US&gl=US&ceid=US:en'
+    url: 'https://news.google.com/rss/search?q=%22Federal+Reserve%22+OR+FOMC+OR+%22CPI+inflation%22+OR+%22interest+rates%22+OR+%22Dollar+Index%22+when:1d&hl=en-US&gl=US&ceid=US:en'
   }
 ];
+
+// Exclude unrelated single-stock / corporate filing noise (e.g. "- Nasdaq" stock notices)
+const IRRELEVANT_CORPORATE_NOISE_RE = /\b(share\s*acquisition|share\s*repurchase|dividend\s*declaration|quarterly\s*results|earnings\s*call|sociedad\s*an[oó]nima|form\s*10-[kq]|ipo\s*pricing|clinical\s*trial|fda\s*approval)\b/i;
 
 // Keyword lexicons for BTCUSDT Direct vs Indirect impact & sentiment scoring
 const DIRECT_TIER1_KEYWORDS = [
@@ -71,7 +74,7 @@ const INDIRECT_MACRO_KEYWORDS = [
   { re: /\b(cpi\b|inflation|core\s*pce|pce\b|ppi\b)\b/i, tag: 'Inflación EE.UU. (CPI/PCE)', weight: 3 },
   { re: /\b(non[\s-]*farm|nfp\b|unemployment|jobless\s*claims|payrolls)\b/i, tag: 'Empleo EE.UU. (NFP/Claims)', weight: 3 },
   { re: /\b(dxy\b|dollar\s*index|treasury\s*yield|10[\s-]*year\s*yield|bond\s*yield)\b/i, tag: 'Dólar (DXY) & Bonos 10Y', weight: 2 },
-  { re: /\b(tariff|trade\s*war|geopolit|middle\s*east|sanction|oil\s*spike|nasdaq|s&p\s*500|risk[\s-]*off|risk[\s-]*on)\b/i, tag: 'Apetito de Riesgo Global / Índices', weight: 2 }
+  { re: /\b(tariff|trade\s*war|geopolit|middle\s*east|sanction|oil\s*spike|s&p\s*500|nasdaq\s*100|nasdaq\s*composite|nasdaq\s*futures|risk[\s-]*off|risk[\s-]*on)\b/i, tag: 'Apetito de Riesgo Global / Índices', weight: 2 }
 ];
 
 const BULLISH_TERMS = [
@@ -251,12 +254,17 @@ function classifyHeadline(item, nowMs) {
   if (ageHours > 24 || ageHours < -1) return null; // Strictly daily news
 
   const text = item.title;
+  if (IRRELEVANT_CORPORATE_NOISE_RE.test(text) && !/\b(bitcoin|btc|crypto|microstrategy|coinbase|blackrock)\b/i.test(text)) {
+    return null;
+  }
+  // Strip trailing publisher suffix like " - Nasdaq" before matching macro keywords so publisher name "Nasdaq" doesn't trigger false macro hits
+  const headlineBody = text.replace(/\s+[-–|]\s+[^-–|]{2,40}$/, '');
   let channel = item.defaultChannel;
   let matchedTag = null;
   let weight = 0;
 
   for (const kw of DIRECT_TIER1_KEYWORDS) {
-    if (kw.re.test(text)) {
+    if (kw.re.test(headlineBody)) {
       channel = 'direct';
       matchedTag = kw.tag;
       weight = Math.max(weight, kw.weight);
@@ -264,7 +272,7 @@ function classifyHeadline(item, nowMs) {
   }
 
   for (const kw of INDIRECT_MACRO_KEYWORDS) {
-    if (kw.re.test(text)) {
+    if (kw.re.test(headlineBody)) {
       if (weight === 0) {
         channel = 'indirect';
         matchedTag = kw.tag;

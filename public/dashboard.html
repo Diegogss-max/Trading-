@@ -8,6 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>SMC Trading - BTC/USDT</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="css/style.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link
@@ -227,9 +228,9 @@
         <!-- Quick Floating Layers Toggle Pill on Chart -->
         <div class="chart-layers-quickbar" id="chartLayersQuickbar">
           <button type="button" class="btn-chart-layers-pill" id="chartToggleAllLayersBtn"
-            title="Mostrar u ocultar todas las capas visuales SMC y ORB sobre el gráfico">
+            title="Activa las capas esenciales (Order Blocks + FVGs + ORB High/Low) o limpia todas las capas activas">
             <span id="chartLayersPillIcon">👁️</span>
-            <span id="chartLayersPillText">Mostrar Capas</span>
+            <span id="chartLayersPillText">Capas Esenciales</span>
           </button>
         </div>
         <div class="chart-container" id="chartContainer" style="flex: 1; height: 100%;"></div>
@@ -318,6 +319,17 @@
                 <span class="sim-stat-label">Abiertas</span>
               </div>
             </div>
+
+            <!-- Collapsible Closed Trades History (Last 10 Operations) -->
+            <details class="closed-trades-drawer" id="closedTradesDrawer">
+              <summary class="closed-trades-summary">
+                <span>📜 Últimas Operaciones Cerradas</span>
+                <span class="closed-trades-count" id="closedTradesCountBadge">0</span>
+              </summary>
+              <div class="history-list" id="myTradesHistory" style="margin-top:8px;">
+                <div class="no-signals onboarding-state">📋 Tu historial aparecerá aquí al cerrar tu primera operación.</div>
+              </div>
+            </details>
           </div>
         </div>
 

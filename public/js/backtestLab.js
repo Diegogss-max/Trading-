@@ -970,14 +970,16 @@
       summary = `El flujo en ${timeframe} es bajista, pero el precio ya cayó a zona de Descuento. Históricamente aquí ocurren rebotes de toma de liquidez antes de seguir cayendo.`;
       actionBullets.push('Evitar abrir SHORT en el mínimo; esperar rebote a zona Premium o FVG/OB superior.');
     } else if (alignedLongNow && analogueMetrics.expectancyR >= 0) {
+      const fmtR = `${analogueMetrics.expectancyR >= 0 ? '+' : ''}${analogueMetrics.expectancyR}R`;
       posture = 'FAVORABLE_LONG';
       headline = `🟢 Escenario Favorable para LONG (${analogueMetrics.winRate}% acierto histórico)`;
-      summary = `En situaciones similares de las últimas 1.000 velas (${analogueScopeLabel}), los setups tuvieron ${analogueMetrics.winRate}% de acierto (${analogueMetrics.wins}G / ${analogueMetrics.losses}P) y +${analogueMetrics.expectancyR}R promedio.`;
+      summary = `En situaciones similares de las últimas 1.000 velas (${analogueScopeLabel}), los setups tuvieron ${analogueMetrics.winRate}% de acierto (${analogueMetrics.wins}G / ${analogueMetrics.losses}P) y ${fmtR} promedio.`;
       actionBullets.push(`Priorizar compras (LONG) en retrocesos; en velas análogas el precio expandió al alza el ${bullFollowPct}% de las veces (~${meanExcursionPct}%).`);
     } else if (alignedShortNow && analogueMetrics.expectancyR >= 0) {
+      const fmtR = `${analogueMetrics.expectancyR >= 0 ? '+' : ''}${analogueMetrics.expectancyR}R`;
       posture = 'FAVORABLE_SHORT';
       headline = `🔴 Escenario Favorable para SHORT (${analogueMetrics.winRate}% acierto histórico)`;
-      summary = `En situaciones similares de las últimas 1.000 velas (${analogueScopeLabel}), los setups registraron ${analogueMetrics.winRate}% de acierto (${analogueMetrics.wins}G / ${analogueMetrics.losses}P) y +${analogueMetrics.expectancyR}R promedio.`;
+      summary = `En situaciones similares de las últimas 1.000 velas (${analogueScopeLabel}), los setups registraron ${analogueMetrics.winRate}% de acierto (${analogueMetrics.wins}G / ${analogueMetrics.losses}P) y ${fmtR} promedio.`;
       actionBullets.push(`Priorizar ventas (SHORT) en rebotes; en velas análogas el precio continuó cayendo el ${bearFollowPct}% de las veces (~${meanExcursionPct}%).`);
     } else if (nowState.swingTrend === 'neutral' || nowState.volBias === 'neutral' || nowState.swingTrend !== nowState.volBias) {
       posture = 'WAIT';
@@ -985,9 +987,10 @@
       summary = `Ahora mismo la estructura (${trendTxt}) y el volumen (${volTxt}) no empujan hacia el mismo lado. Las estadísticas muestran mayor ruido en este estado.`;
       actionBullets.push('Esperar a que Tendencia y Volumen se alineen o a una ruptura limpia de ORB en 5m antes de tomar posición.');
     } else {
+      const fmtR = `${analogueMetrics.expectancyR >= 0 ? '+' : ''}${analogueMetrics.expectancyR}R`;
       posture = 'CAUTION';
       headline = `🟡 Contexto Exigente (${analogueMetrics.winRate}% acierto en condición actual)`;
-      summary = `Aunque hay dirección ${trendTxt.toLowerCase()}, los setups recientes bajo esta misma condición tuvieron rendimiento ajustado (${analogueMetrics.expectancyR}R promedio). Conviene exigir confirmación extra.`;
+      summary = `Aunque hay dirección ${trendTxt.toLowerCase()}, los setups recientes bajo esta misma condición tuvieron rendimiento ajustado (${fmtR} promedio). Conviene exigir confirmación extra.`;
       actionBullets.push('Entrar solo si hay barrido de liquidez previo o vela clara de rechazo (Pin Bar / Envolvente).');
     }
 
@@ -1107,7 +1110,8 @@
       } else if (beatsBaseline) {
         const wrTxt = wrDelta >= 0 ? `subió el acierto a ${m.winRate}% (+${wrDelta}%)` : `mantuvo ${m.winRate}% de acierto con mejores ganancias`;
         const filterTxt = badTradesFiltered > 0 ? `evitó ${badTradesFiltered} entradas perdedoras` : `redujo las rachas negativas`;
-        learningDiagnosis = `✅ Aporta valor real: ${filterTxt} y ${wrTxt} (${m.wins}G / ${m.losses}P, +${m.expectancyR}R promedio por operación).`;
+        const fmtExpR = `${m.expectancyR >= 0 ? '+' : ''}${m.expectancyR}R`;
+        learningDiagnosis = `✅ Aporta valor real: ${filterTxt} y ${wrTxt} (${m.wins}G / ${m.losses}P, ${fmtExpR} promedio por operación).`;
         plainImpact = badTradesFiltered > 0 ? `Evitó ${badTradesFiltered} pérdidas recientes` : `Mejoró relación ganancia/riesgo`;
         applicationRuleSummary = buildIncorporationDescription(res.params, recommendedTier);
       } else {

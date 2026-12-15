@@ -103,8 +103,9 @@
           console.warn('Backend connection failed. Registering locally to ensure seamless UX:', apiErr.message);
         }
 
-        // 2. Persist email in client to bypass the gate next time
+        // 2. Persist email in client to bypass the gate next time + flag welcome toast
         localStorage.setItem('earlyAccessEmail', email);
+        sessionStorage.setItem('justRegisteredWelcome', 'true');
 
         // 3. Trigger immediate download of the SMC Guide PDF (Lead Magnet)
         triggerPdfDownload();

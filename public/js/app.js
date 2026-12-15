@@ -79,22 +79,32 @@
     }
 
     const emailName = email.split('@')[0];
-    // Loading screen greetings (dynamic for the registered trader!)
-    const greetings = [
-      `Bienvenido una vez más, ${emailName} 👑`,
-      `¿Listo para ganar dinero, ${emailName}? 💰`,
-      `El mercado te espera, ${emailName} 🦁`,
-      `Hoy es tu día, ${emailName} 🚀`,
-      `A por todas, ${emailName} 🔥`,
-      `Los millonarios no descansan, ${emailName} ⚡`,
-      `Tu imperio crece, ${emailName} 🏦`,
-      `Vamos a cobrar, ${emailName} 💎`
-    ];
+    const hasVisitedBefore = localStorage.getItem('forbes_visited_terminal') === 'true';
+    localStorage.setItem('forbes_visited_terminal', 'true');
+
+    // Loading screen greetings (first-time aware!)
+    const greetings = hasVisitedBefore
+      ? [
+          `Bienvenido una vez más, ${emailName} 👑`,
+          `¿Listo para operar con disciplina, ${emailName}? 💰`,
+          `El mercado te espera, ${emailName} 🦁`,
+          `Hoy es tu día, ${emailName} 🚀`,
+          `A por setups de alta confluencia, ${emailName} 🔥`
+        ]
+      : [
+          `Bienvenido a la Terminal, ${emailName} 👑`,
+          `Preparando tu entorno institucional, ${emailName} ⚡`
+        ];
 
     const greetEl = document.getElementById('loadingGreeting');
     if (greetEl) {
       greetEl.textContent = greetings[Math.floor(Math.random() * greetings.length)];
     }
+
+    // Fast skip loading delay if returning inside the same browser tab session (e.g. coming back from Academia)
+    const alreadyLoadedThisSession = sessionStorage.getItem('terminalLoadedOnce') === 'true';
+    sessionStorage.setItem('terminalLoadedOnce', 'true');
+    const loadDelayMs = alreadyLoadedThisSession ? 350 : 3600;
 
     const statuses = [
       'Conectando con el mercado...',
@@ -121,27 +131,48 @@
       const app = document.getElementById('appContainer');
       if (loading) loading.style.display = 'none';
       if (app) app.style.display = 'flex';
+      const isFirstGuideVisit = !localStorage.getItem('guideShown');
       createChart();
       setupEventListeners();
-      initAcademyStatus();
+      initAcademyStatus({ suppressOnFirstVisit: isFirstGuideVisit });
       loadAllData();
-      renderTracker();
-      renderMyTrades();
+      renderTracker({ forceFull: true });
+      renderMyTrades({ forceFull: true });
+
+      // Subtle welcome toast when arriving right after Landing registration
+      if (sessionStorage.getItem('justRegisteredWelcome') === 'true') {
+        sessionStorage.removeItem('justRegisteredWelcome');
+        showWelcomeToast('✅ Acceso Early activado · Tu Guía SMC en PDF se descargó automáticamente.');
+      }
 
       // Auto onboarding: show guide on first visit
-      if (!localStorage.getItem('guideShown')) {
+      if (isFirstGuideVisit) {
         setTimeout(() => {
           const guideOverlay = document.getElementById('guideOverlay');
           if (guideOverlay) {
             guideOverlay.classList.add('visible');
             localStorage.setItem('guideShown', 'true');
           }
-        }, 1200);
+        }, 900);
       }
-    }, 4000);
+    }, loadDelayMs);
   }
 
-  function initAcademyStatus() {
+  function showWelcomeToast(message) {
+    const toast = document.createElement('div');
+    toast.className = 'welcome-pdf-toast';
+    toast.innerHTML = `<span>${message}</span><button type="button" aria-label="Cerrar">✕</button>`;
+    document.body.appendChild(toast);
+    const removeToast = () => {
+      toast.classList.add('hiding');
+      setTimeout(() => { if (toast.parentNode) toast.parentNode.removeChild(toast); }, 260);
+    };
+    toast.querySelector('button').addEventListener('click', removeToast);
+    setTimeout(removeToast, 6000);
+  }
+
+  function initAcademyStatus(opts = {}) {
+    const { suppressOnFirstVisit = false } = opts;
     try {
       const TOTAL_UNITS = 15; // 12 lessons + 3 interactive labs
       const raw = JSON.parse(localStorage.getItem('forbes_academy_v1') || '{}');
@@ -186,7 +217,8 @@
       const closeBtn = document.getElementById('academyOnboardClose');
       const dismissed = sessionStorage.getItem('academyBannerDismissed') === 'true';
 
-      if (banner && !isCertified && pct < 80 && !dismissed) {
+      // Hide banner on the very first visit because the Welcome Guide Modal already presents the Academy CTA
+      if (banner && !suppressOnFirstVisit && !isCertified && pct < 80 && !dismissed) {
         if (pct > 0 && bannerTxt) {
           bannerTxt.innerHTML = `<b>Llevas ${pct}% de preparación en la Academia.</b> Completa los simuladores de SMC/ICT, ORB y Chartismo para certificarte antes de operar fuerte.`;
         }
@@ -506,34 +538,88 @@
     runAnalysis(tf);
   }
 
+  let _lastWsMessageMs = 0;
+  let _wsWatchdogTimer = null;
+
   function updateWsStatus(status) {
     const dot = document.getElementById('wsStatusDot');
     const text = document.getElementById('wsStatusText');
+    const wrap = document.getElementById('wsConnectionStatus');
     if (!dot || !text) return;
     dot.className = `status-dot ${status}`;
     if (status === 'live') {
       text.textContent = 'En Vivo (WS)';
+      if (wrap) wrap.title = 'Conectado en tiempo real a Binance WebSocket';
     } else if (status === 'polling') {
       text.textContent = 'Polling (3s)';
+      if (wrap) wrap.title = 'Modo respaldo REST activo (cada 3s)';
     } else {
-      text.textContent = 'Reconectando...';
+      text.textContent = 'Sin conexión — Reconectando…';
+      if (wrap) wrap.title = 'Conexión perdida con Binance. Reintentando automáticamente (clic para forzar reconexión)';
     }
   }
 
   function connectBinanceWS() {
-    if (binanceWs) binanceWs.close();
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      updateWsStatus('disconnected');
+    }
+    if (binanceWs) {
+      try { binanceWs.onclose = null; binanceWs.close(); } catch (e) { /* ignore */ }
+    }
     const streams = TIMEFRAMES.map(tf => `btcusdt@kline_${tf}`).join('/');
-    binanceWs = new WebSocket(`wss://stream.binance.com:9443/stream?streams=${streams}`);
+    try {
+      binanceWs = new WebSocket(`wss://stream.binance.com:9443/stream?streams=${streams}`);
+    } catch (e) {
+      updateWsStatus('disconnected');
+      startPolling();
+      return;
+    }
 
     let connected = false;
 
+    if (!_wsWatchdogTimer) {
+      window.addEventListener('offline', () => updateWsStatus('disconnected'));
+      window.addEventListener('online', () => {
+        updateWsStatus('disconnected');
+        connectBinanceWS();
+      });
+      const wrap = document.getElementById('wsConnectionStatus');
+      if (wrap) {
+        wrap.style.cursor = 'pointer';
+        wrap.addEventListener('click', () => {
+          if (!navigator.onLine || !binanceWs || binanceWs.readyState !== WebSocket.OPEN) {
+            updateWsStatus('disconnected');
+            connectBinanceWS();
+          }
+        });
+      }
+      _wsWatchdogTimer = setInterval(() => {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          updateWsStatus('disconnected');
+          return;
+        }
+        if (_lastWsMessageMs > 0 && Date.now() - _lastWsMessageMs > 16000) {
+          updateWsStatus('disconnected');
+          connectBinanceWS();
+        }
+      }, 6000);
+    }
+
     binanceWs.onopen = () => {
       connected = true;
+      _lastWsMessageMs = Date.now();
+      if (pollingInterval) {
+        clearInterval(pollingInterval);
+        pollingInterval = null;
+      }
       updateWsStatus('live');
       console.log('Binance WS connected');
     };
 
     binanceWs.onmessage = (event) => {
+      _lastWsMessageMs = Date.now();
+      const dotEl = document.getElementById('wsStatusDot');
+      if (dotEl && !dotEl.classList.contains('live')) updateWsStatus('live');
       const msg = JSON.parse(event.data);
       if (!msg.data || !msg.data.k) return;
       const k = msg.data.k;
@@ -606,9 +692,9 @@
       }
     };
 
-    binanceWs.onerror = (err) => {
+    binanceWs.onerror = () => {
       console.log('Binance WS error, falling back to polling');
-      updateWsStatus('polling');
+      updateWsStatus('disconnected');
       if (!connected) startPolling();
     };
 
@@ -640,10 +726,13 @@
         }
 
         const nowMs = Date.now();
+        let anyFetchOk = false;
         for (const fetchTf of tfsToFetch) {
           const resp = await fetch(`https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${fetchTf}&limit=2`);
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
           const data = await resp.json();
           if (!data || data.length === 0) continue;
+          anyFetchOk = true;
 
           const candlesArr = candleData[fetchTf];
           if (!candlesArr) continue;
@@ -689,10 +778,18 @@
           }
         }
 
+        if (anyFetchOk) {
+          _lastWsMessageMs = Date.now();
+          if (!binanceWs || binanceWs.readyState !== WebSocket.OPEN) {
+            updateWsStatus('polling');
+          }
+        }
         runAnalysis(currentTimeframe);
         renderTracker();
         renderMyTrades();
-      } catch (e) { /* ignore */ }
+      } catch (e) {
+        updateWsStatus('disconnected');
+      }
     }, 3000);
   }
 
@@ -1325,20 +1422,25 @@
       step2Html = `<span class="orb-step-status" style="color:#d29922;">⚠ Toque sin cierre (${lastTouch.direction === 'long' ? 'ORB H' : 'ORB L'})</span>`;
     }
 
-    // Step 3 status (1m)
-    let step3Html = `<span class="orb-step-status" style="color:#8b949e;">⏳ Esperando 5m/1m</span>`;
-    if (activeEnt) {
-      const modeTxt = activeEnt.triggerMode === 'retest_1m' ? 'Retest' : 'Cont.';
-      const col = activeEnt.direction === 'long' ? '#00e676' : '#ff7b72';
-      step3Html = `<span class="orb-step-status" style="color:${col};">🎯 ${activeEnt.direction.toUpperCase()} ${modeTxt} (${fp(activeEnt.entry)})</span>`;
+    // Step 3 status (1m) — strictly sequential: only show active 1m trigger when Step 2 (5m) is currently valid!
+    let step3Html = `<span class="orb-step-status" style="color:#8b949e;">⏳ Esperando confirmación 5m</span>`;
+    if (activeBrk && activeBrk.invalidated) {
+      step3Html = `<span class="orb-step-status" style="color:#6e7681;opacity:0.8;">⏸ Pausado (Esperando nueva ruptura 5m)</span>`;
     } else if (activeBrk && !activeBrk.invalidated) {
-      step3Html = `<span class="orb-step-status" style="color:#58a6ff;">🔎 Buscando gatillo 1m...</span>`;
+      const matchingEnt = [...sess.entries1m].reverse().find(e => e.breakout5mTime === activeBrk.time && e.direction === activeBrk.direction);
+      if (matchingEnt) {
+        const modeTxt = matchingEnt.triggerMode === 'retest_1m' ? 'Retest' : 'Cont.';
+        const col = matchingEnt.direction === 'long' ? '#00e676' : '#ff7b72';
+        step3Html = `<span class="orb-step-status" style="color:${col};">🎯 ${matchingEnt.direction.toUpperCase()} ${modeTxt} ($${fp(matchingEnt.entry)})</span>`;
+      } else {
+        step3Html = `<span class="orb-step-status" style="color:#58a6ff;">🔎 Buscando gatillo 1m...</span>`;
+      }
     }
 
-    // Priority 1 Context Banner
+    // Priority 1 Context Banner — synchronized with active valid breakout (or neutral guidance if invalidated/inside range)
     let p1Class = 'partial';
     let p1Text = '';
-    if (activeBrk) {
+    if (activeBrk && !activeBrk.invalidated) {
       const p1 = activeBrk.p1 || ORB.evaluatePriority1Context(activeBrk.direction, macro);
       p1Class = p1.status;
       p1Text = `<b>Prioridad 1:</b> Ruptura ${activeBrk.direction === 'long' ? 'Alcista' : 'Bajista'} <b>${p1.summary}</b>`;
@@ -1638,12 +1740,59 @@
     `;
   }
 
-  function renderTracker() {
+  let _lastSignalsRenderSignature = '';
+  let _lastOpenTradesSignature = '';
+  let _lastClosedTradesSignature = '';
+  let _activeAssetMode = 'BTC'; // 'BTC' | 'VOO'
+
+  function computeSignalProgress(s, currentBtcPrice) {
+    let progressPct = 50;
+    let isMovingToTP = true;
+    if (currentBtcPrice > 0) {
+      if (s.type === 'long') {
+        if (currentBtcPrice >= s.entry) {
+          const totalDist = s.tp - s.entry;
+          progressPct = totalDist > 0 ? Math.min(100, Math.max(10, ((currentBtcPrice - s.entry) / totalDist) * 100)) : 50;
+          isMovingToTP = true;
+        } else {
+          const totalDist = s.entry - s.sl;
+          progressPct = totalDist > 0 ? Math.min(100, Math.max(10, ((s.entry - currentBtcPrice) / totalDist) * 100)) : 50;
+          isMovingToTP = false;
+        }
+      } else {
+        if (currentBtcPrice <= s.entry) {
+          const totalDist = s.entry - s.tp;
+          progressPct = totalDist > 0 ? Math.min(100, Math.max(10, ((s.entry - currentBtcPrice) / totalDist) * 100)) : 50;
+          isMovingToTP = true;
+        } else {
+          const totalDist = s.sl - s.entry;
+          progressPct = totalDist > 0 ? Math.min(100, Math.max(10, ((currentBtcPrice - s.entry) / totalDist) * 100)) : 50;
+          isMovingToTP = false;
+        }
+      }
+    }
+    return { progressPct, isMovingToTP };
+  }
+
+  function renderTracker(opts = {}) {
+    const forceFull = !!opts.forceFull;
     const myStats = MyTrades.getStats();
     document.getElementById('simWinRate').textContent = myStats.total > 0 ? myStats.winRate : 'Nuevo';
     document.getElementById('simWins').textContent = myStats.wins;
     document.getElementById('simLosses').textContent = myStats.losses;
     document.getElementById('simActive').textContent = MyTrades.getOpen().length;
+
+    const sc = document.getElementById('signalsList');
+    if (!sc) return;
+
+    if (_activeAssetMode === 'VOO') {
+      const vooSigKey = 'MODE_VOO_NOTICE';
+      if (_lastSignalsRenderSignature !== vooSigKey) {
+        _lastSignalsRenderSignature = vooSigKey;
+        sc.innerHTML = `<div class="no-signals voo-mode-notice">📊 <b>Modo visualización S&amp;P 500 (VOO ETF)</b> vía TradingView.<br><span style="color:var(--text-muted);font-size:11px;">El motor algorítmico SMC/ICT y ORB opera exclusivamente sobre <b>BTC/USDT</b>. Cambia el selector superior a BTC/USDT para ver señales en vivo.</span></div>`;
+      }
+      return;
+    }
 
     // Filter by strategy AND confluence quality
     const allActive = [...SignalTracker.getActive()];
@@ -1676,133 +1825,151 @@
       }
     });
 
-    const sc = document.getElementById('signalsList');
-    if (!sc) return;
+    const currentBtcPrice = candleData[currentTimeframe] && candleData[currentTimeframe].length > 0
+      ? candleData[currentTimeframe][candleData[currentTimeframe].length - 1].close : 0;
 
     if (active.length === 0) {
-      if (activeStrategyFilter !== 'all' || activeSignalFilter !== 'all') {
-        const stratTxt = activeStrategyFilter !== 'all' ? ` [${activeStrategyFilter}]` : '';
-        const confTxt = activeSignalFilter !== 'all' ? ` con confianza <b>${activeSignalFilter.toUpperCase()}</b>` : '';
-        sc.innerHTML = `<div class="no-signals onboarding-state">🔍 No hay señales activas${stratTxt}${confTxt} en este momento.</div>`;
-      } else {
-        sc.innerHTML = '<div class="no-signals onboarding-state">☕ Esperando confluencia institucional (SMC/ICT u ORB 15m▸5m▸1m) en BTC/USDT.</div>';
-      }
-    } else {
-      const currentBtcPrice = candleData[currentTimeframe] && candleData[currentTimeframe].length > 0
-        ? candleData[currentTimeframe][candleData[currentTimeframe].length - 1].close : 0;
-
-      sc.innerHTML = active.map(s => {
-        const age = Math.floor((Date.now() - s.createdAt) / 60000);
-        const ageStr = age < 1 ? 'Ahora' : age < 60 ? `Hace ${age}m` : `Hace ${Math.floor(age / 60)}h ${age % 60}m`;
-        const feasibleClass = s.feasible ? 'feasible-yes' : 'feasible-no';
-        const feasibleIcon = s.feasible ? '✅' : '⛔';
-        const strat = (s.strategy || 'SMC').toUpperCase();
-        const stratBadge = strat === 'ORB'
-          ? '<span class="signal-strategy-badge orb">ORB 15m▸5m▸1m</span>'
-          : '<span class="signal-strategy-badge smc">SMC / ICT</span>';
-        const confLevel = (s.confidence || 'medium').toLowerCase();
-        const confLabelEs = confLevel === 'high' ? 'ALTA' : confLevel === 'medium' ? 'MEDIA' : 'BAJA';
-
-        // Calculate visual progress to TP vs SL (supports both LONG and SHORT)
-        let progressPct = 50;
-        let isMovingToTP = true;
-        if (currentBtcPrice > 0) {
-          if (s.type === 'long') {
-            if (currentBtcPrice >= s.entry) {
-              const totalDist = s.tp - s.entry;
-              progressPct = totalDist > 0 ? Math.min(100, Math.max(10, ((currentBtcPrice - s.entry) / totalDist) * 100)) : 50;
-              isMovingToTP = true;
-            } else {
-              const totalDist = s.entry - s.sl;
-              progressPct = totalDist > 0 ? Math.min(100, Math.max(10, ((s.entry - currentBtcPrice) / totalDist) * 100)) : 50;
-              isMovingToTP = false;
-            }
-          } else {
-            if (currentBtcPrice <= s.entry) {
-              const totalDist = s.entry - s.tp;
-              progressPct = totalDist > 0 ? Math.min(100, Math.max(10, ((s.entry - currentBtcPrice) / totalDist) * 100)) : 50;
-              isMovingToTP = true;
-            } else {
-              const totalDist = s.sl - s.entry;
-              progressPct = totalDist > 0 ? Math.min(100, Math.max(10, ((currentBtcPrice - s.entry) / totalDist) * 100)) : 50;
-              isMovingToTP = false;
-            }
-          }
+      const emptyKey = `EMPTY_${activeStrategyFilter}_${activeSignalFilter}`;
+      if (forceFull || _lastSignalsRenderSignature !== emptyKey) {
+        _lastSignalsRenderSignature = emptyKey;
+        if (activeStrategyFilter !== 'all' || activeSignalFilter !== 'all') {
+          const stratTxt = activeStrategyFilter !== 'all' ? ` [${activeStrategyFilter}]` : '';
+          const confTxt = activeSignalFilter !== 'all' ? ` con confianza <b>${activeSignalFilter.toUpperCase()}</b>` : '';
+          sc.innerHTML = `<div class="no-signals onboarding-state">🔍 No hay señales activas${stratTxt}${confTxt} en este momento.</div>`;
+        } else {
+          sc.innerHTML = '<div class="no-signals onboarding-state">☕ Esperando confluencia institucional (SMC/ICT u ORB 15m▸5m▸1m) en BTC/USDT.</div>';
         }
-
-        return `
-          <div class="signal-card structured-signal-card ${s.type}">
-            <!-- 1. Top Header: Direction + Strategy + Confidence & Age -->
-            <div class="signal-header">
-              <div class="signal-header-left">
-                <span class="signal-type ${s.type}">${s.type === 'long' ? '↑ LONG' : '↓ SHORT'}</span>
-                ${stratBadge}
-                ${s.isDemo ? '<span class="signal-demo-pill">🧪 DEMO</span>' : ''}
-              </div>
-              <div class="signal-header-right">
-                <span class="signal-age-pill">${s.timeframe} · ${ageStr}</span>
-                <span class="signal-confidence ${confLevel}">${confLabelEs}</span>
-                ${s.isDemo ? `<button type="button" class="btn-dismiss-demo" onclick="dismissDemoSignal('${s.id}')" title="Quitar señal de prueba">✕</button>` : ''}
-              </div>
-            </div>
-
-            <!-- 2. Clean 4-Column Trade Levels Strip (Entrada | SL | TP | R:R) -->
-            <div class="signal-levels-strip">
-              <div class="sig-lvl-cell">
-                <span class="sig-lvl-label">Entrada</span>
-                <span class="sig-lvl-val">$${fp(s.entry)}</span>
-              </div>
-              <div class="sig-lvl-cell">
-                <span class="sig-lvl-label">Stop Loss</span>
-                <span class="sig-lvl-val sl">$${fp(s.sl)}</span>
-              </div>
-              <div class="sig-lvl-cell">
-                <span class="sig-lvl-label">Take Profit</span>
-                <span class="sig-lvl-val tp">$${fp(s.tp)}</span>
-              </div>
-              <div class="sig-lvl-cell">
-                <span class="sig-lvl-label">Ratio R:R</span>
-                <span class="sig-lvl-val rr">1:${s.rr}</span>
-              </div>
-            </div>
-
-            ${s.refined ? `
-            <div class="refined-entry-badge">
-              <div class="refined-header">🎯 Entrada Refinada LTF (1:${s.refined.rr})</div>
-              <div class="refined-details">
-                <div class="refined-detail"><span>Entry:</span><span>$${fp(s.refined.entry)}</span></div>
-                <div class="refined-detail"><span>SL:</span><span style="color:#ef5350">$${fp(s.refined.sl)}</span></div>
-                <div class="refined-detail"><span>Mejora:</span><span style="color:#00e676">SL -${s.refined.improvement.slReductionPercent}%</span></div>
-              </div>
-            </div>` : ''}
-
-            <!-- 3. Line-by-Line Ordered Confluences (P1 -> P2 -> P3) -->
-            ${renderPriorityStackHtml(s)}
-
-            <!-- 4. Live Price Progress Track -->
-            <div class="trade-progress-container">
-              <div class="trade-progress-labels">
-                <span style="color:#ef5350;">🛑 $${fp(s.sl)}</span>
-                <span style="color:#fff;font-weight:700;">Actual: $${fp(currentBtcPrice)}</span>
-                <span style="color:#00e676;">🎯 $${fp(s.tp)}</span>
-              </div>
-              <div class="trade-progress-track">
-                <div class="trade-progress-fill ${isMovingToTP ? 'positive' : 'negative'}" style="width: ${progressPct}%;"></div>
-              </div>
-            </div>
-
-            <!-- 5. Unified Action Footer: Live Feasibility + Enter Button -->
-            <div class="signal-footer-bar">
-              <div class="feasibility-badge ${feasibleClass}">
-                <span class="feasibility-title">${feasibleIcon} ${s.feasible ? 'ENTRAR AHORA' : 'NO ENTRAR'}</span>
-                <span class="feasibility-sub">${s.feasibleReason || 'Evaluando precio actual'}</span>
-              </div>
-              <button class="btn-entered" onclick="handleEntry('${s.id}')" title="Registrar mi entrada en esta señal">📍 Entré</button>
-            </div>
-          </div>`;
-      }).join('');
+      }
+      return;
     }
 
+    // Build structural signature: only rebuild DOM when signal IDs, rank, or entered state changes!
+    const structuralSig = active.map(s => {
+      const entered = MyTrades.hasEnteredSignal ? MyTrades.hasEnteredSignal(s.id) : false;
+      return `${s.id}:${s.rankScore}:${s.confidence}:${entered ? 1 : 0}`;
+    }).join('|');
+
+    if (!forceFull && _lastSignalsRenderSignature === structuralSig && sc.querySelectorAll('.structured-signal-card').length === active.length) {
+      // IN-PLACE FAST TICK UPDATE: updates live price, progress bar, age & feasibility without destroying buttons!
+      for (const s of active) {
+        const cardEl = sc.querySelector(`.structured-signal-card[data-signal-id="${s.id}"]`);
+        if (!cardEl) continue;
+
+        const age = Math.floor((Date.now() - s.createdAt) / 60000);
+        const ageStr = age < 1 ? 'Ahora' : age < 60 ? `Hace ${age}m` : `Hace ${Math.floor(age / 60)}h ${age % 60}m`;
+        const ageEl = cardEl.querySelector('[data-role="sig-age"]');
+        if (ageEl) ageEl.textContent = `${s.timeframe} · ${ageStr}`;
+
+        const priceEl = cardEl.querySelector('[data-role="sig-live-price"]');
+        if (priceEl) priceEl.textContent = `Actual: $${fp(currentBtcPrice)}`;
+
+        const { progressPct, isMovingToTP } = computeSignalProgress(s, currentBtcPrice);
+        const fillEl = cardEl.querySelector('[data-role="sig-progress-fill"]');
+        if (fillEl) {
+          fillEl.style.width = `${progressPct}%`;
+          fillEl.className = `trade-progress-fill ${isMovingToTP ? 'positive' : 'negative'}`;
+        }
+
+        const feasBox = cardEl.querySelector('[data-role="sig-feas-box"]');
+        const feasTitle = cardEl.querySelector('[data-role="sig-feas-title"]');
+        const feasSub = cardEl.querySelector('[data-role="sig-feas-sub"]');
+        if (feasBox) feasBox.className = `feasibility-badge ${s.feasible ? 'feasible-yes' : 'feasible-no'}`;
+        if (feasTitle) feasTitle.textContent = `${s.feasible ? '✅ ENTRAR AHORA' : '⛔ NO ENTRAR'}`;
+        if (feasSub) feasSub.textContent = s.feasibleReason || 'Evaluando precio actual';
+      }
+      return;
+    }
+
+    _lastSignalsRenderSignature = structuralSig;
+
+    sc.innerHTML = active.map(s => {
+      const age = Math.floor((Date.now() - s.createdAt) / 60000);
+      const ageStr = age < 1 ? 'Ahora' : age < 60 ? `Hace ${age}m` : `Hace ${Math.floor(age / 60)}h ${age % 60}m`;
+      const feasibleClass = s.feasible ? 'feasible-yes' : 'feasible-no';
+      const feasibleIcon = s.feasible ? '✅' : '⛔';
+      const strat = (s.strategy || 'SMC').toUpperCase();
+      const stratBadge = strat === 'ORB'
+        ? '<span class="signal-strategy-badge orb">ORB 15m▸5m▸1m</span>'
+        : '<span class="signal-strategy-badge smc">SMC / ICT</span>';
+      const confLevel = (s.confidence || 'medium').toLowerCase();
+      const confLabelEs = confLevel === 'high' ? 'ALTA' : confLevel === 'medium' ? 'MEDIA' : 'BAJA';
+      const alreadyEntered = MyTrades.hasEnteredSignal ? MyTrades.hasEnteredSignal(s.id) : false;
+      const { progressPct, isMovingToTP } = computeSignalProgress(s, currentBtcPrice);
+
+      return `
+        <div class="signal-card structured-signal-card ${s.type}" data-signal-id="${s.id}">
+          <!-- 1. Top Header: Direction + Strategy + Confidence & Age -->
+          <div class="signal-header">
+            <div class="signal-header-left">
+              <span class="signal-type ${s.type}">${s.type === 'long' ? '↑ LONG' : '↓ SHORT'}</span>
+              ${stratBadge}
+              ${s.isDemo ? '<span class="signal-demo-pill">🧪 DEMO</span>' : ''}
+            </div>
+            <div class="signal-header-right">
+              <span class="signal-age-pill" data-role="sig-age">${s.timeframe} · ${ageStr}</span>
+              <span class="signal-confidence ${confLevel}">${confLabelEs}</span>
+              ${s.isDemo ? `<button type="button" class="btn-dismiss-demo" onclick="dismissDemoSignal('${s.id}')" title="Quitar señal de prueba">✕</button>` : ''}
+            </div>
+          </div>
+
+          <!-- 2. Spacious 2x2 Trade Levels Grid (No truncated prices!) -->
+          <div class="signal-levels-strip grid-2x2">
+            <div class="sig-lvl-cell">
+              <span class="sig-lvl-label">🎯 Entrada</span>
+              <span class="sig-lvl-val">$${fp(s.entry)}</span>
+            </div>
+            <div class="sig-lvl-cell">
+              <span class="sig-lvl-label">⚖️ Ratio R:R</span>
+              <span class="sig-lvl-val rr">1:${s.rr}</span>
+            </div>
+            <div class="sig-lvl-cell">
+              <span class="sig-lvl-label">🛑 Stop Loss</span>
+              <span class="sig-lvl-val sl">$${fp(s.sl)}</span>
+            </div>
+            <div class="sig-lvl-cell">
+              <span class="sig-lvl-label">✅ Take Profit</span>
+              <span class="sig-lvl-val tp">$${fp(s.tp)}</span>
+            </div>
+          </div>
+
+          ${s.refined ? `
+          <div class="refined-entry-badge">
+            <div class="refined-header">🎯 Entrada Refinada LTF (1:${s.refined.rr})</div>
+            <div class="refined-details">
+              <div class="refined-detail"><span>Entry:</span><span>$${fp(s.refined.entry)}</span></div>
+              <div class="refined-detail"><span>SL:</span><span style="color:#ef5350">$${fp(s.refined.sl)}</span></div>
+              <div class="refined-detail"><span>Mejora:</span><span style="color:#00e676">SL -${s.refined.improvement.slReductionPercent}%</span></div>
+            </div>
+          </div>` : ''}
+
+          <!-- 3. Line-by-Line Ordered Confluences (P1 -> P2 -> P3) -->
+          ${renderPriorityStackHtml(s)}
+
+          <!-- 4. Live Price Progress Track -->
+          <div class="trade-progress-container">
+            <div class="trade-progress-labels">
+              <span style="color:#ef5350;">🛑 $${fp(s.sl)}</span>
+              <span style="color:#fff;font-weight:700;" data-role="sig-live-price">Actual: $${fp(currentBtcPrice)}</span>
+              <span style="color:#00e676;">🎯 $${fp(s.tp)}</span>
+            </div>
+            <div class="trade-progress-track">
+              <div class="trade-progress-fill ${isMovingToTP ? 'positive' : 'negative'}" data-role="sig-progress-fill" style="width: ${progressPct}%;"></div>
+            </div>
+          </div>
+
+          <!-- 5. Unified Action Footer: Live Feasibility + Enter Button -->
+          <div class="signal-footer-bar">
+            <div class="feasibility-badge ${feasibleClass}" data-role="sig-feas-box">
+              <span class="feasibility-title" data-role="sig-feas-title">${feasibleIcon} ${s.feasible ? 'ENTRAR AHORA' : 'NO ENTRAR'}</span>
+              <span class="feasibility-sub" data-role="sig-feas-sub">${s.feasibleReason || 'Evaluando precio actual'}</span>
+            </div>
+            ${alreadyEntered
+              ? `<button type="button" class="btn-entered is-entered" onclick="handleEntry('${s.id}')" title="Ya registraste una operación en esta señal">✓ Ya operada</button>`
+              : `<button type="button" class="btn-entered" onclick="handleEntry('${s.id}')" title="Registrar mi entrada en esta señal">📍 Entré</button>`
+            }
+          </div>
+        </div>`;
+    }).join('');
   }
 
   function updatePriceDisplay(candle) {
@@ -1884,25 +2051,56 @@
 
     if (tabBtc && tabVoo) {
       const quickLayersBar = document.getElementById('chartLayersQuickbar');
-      tabBtc.addEventListener('click', () => {
+      const priceCluster = document.querySelector('.price-cluster');
+      const tfSelector = document.getElementById('timeframeSelector');
+      const tickerBar = document.getElementById('smcTickerBar');
+      const testSigBtn = document.getElementById('testSignalPreviewBtn');
+
+      const applyAssetViewMode = (mode) => {
+        _activeAssetMode = mode;
+        const isVoo = mode === 'VOO';
+        if (priceCluster) priceCluster.style.display = isVoo ? 'none' : 'inline-flex';
+        if (tfSelector) tfSelector.style.display = isVoo ? 'none' : '';
+        if (quickLayersBar) quickLayersBar.style.display = isVoo ? 'none' : 'flex';
+        if (testSigBtn) testSigBtn.style.display = isVoo ? 'none' : '';
+        if (tickerBar) {
+          if (isVoo) {
+            tickerBar.dataset.vooPaused = '1';
+            const msgEl = document.getElementById('tickerMessage');
+            const lblEl = document.getElementById('tickerLabel');
+            if (lblEl) lblEl.textContent = 'MODO VOO ETF';
+            if (msgEl) msgEl.textContent = '📊 Visualizando S&P 500 (AMEX:VOO) vía TradingView · El motor algorítmico SMC/ICT y ORB opera exclusivamente sobre BTC/USDT.';
+          } else {
+            delete tickerBar.dataset.vooPaused;
+            const lblEl = document.getElementById('tickerLabel');
+            if (lblEl) lblEl.textContent = 'DIAGNÓSTICO';
+            rotateTicker();
+          }
+        }
+        renderTracker({ forceFull: true });
+      };
+
+      tabBtc.addEventListener('click', (e) => {
+        e.stopPropagation();
         tabBtc.classList.add('active');
         tabVoo.classList.remove('active');
         containerBtc.style.display = 'block';
         containerVoo.style.display = 'none';
-        if (quickLayersBar) quickLayersBar.style.display = 'flex';
         syncAssetTrigger('BTC/USDT', 'SMC', 'btc');
+        applyAssetViewMode('BTC');
         if (chart && containerBtc) {
           setTimeout(() => chart.applyOptions({ width: containerBtc.clientWidth, height: containerBtc.clientHeight }), 40);
         }
       });
 
-      tabVoo.addEventListener('click', () => {
+      tabVoo.addEventListener('click', (e) => {
+        e.stopPropagation();
         tabVoo.classList.add('active');
         tabBtc.classList.remove('active');
         containerBtc.style.display = 'none';
         containerVoo.style.display = 'block';
-        if (quickLayersBar) quickLayersBar.style.display = 'none';
         syncAssetTrigger('VOO ETF', 'TV', 'voo');
+        applyAssetViewMode('VOO');
         initTradingViewWidget();
       });
     }
@@ -2048,18 +2246,17 @@
 
       if (chartToggleAllLayersBtn && chartLayersPillText && chartLayersPillIcon) {
         chartToggleAllLayersBtn.classList.toggle('has-active', anyActive);
-        if (allActive) {
+        if (anyActive) {
           chartLayersPillIcon.textContent = '🙈';
-          chartLayersPillText.textContent = 'Ocultar Capas';
-        } else if (anyActive) {
-          chartLayersPillIcon.textContent = '👁️';
-          chartLayersPillText.textContent = `Capas (${activeCount}) · Limpiar`;
+          chartLayersPillText.textContent = `Ocultar Capas (${activeCount})`;
         } else {
           chartLayersPillIcon.textContent = '👁️';
-          chartLayersPillText.textContent = 'Mostrar Capas';
+          chartLayersPillText.textContent = 'Capas Esenciales';
         }
       }
     };
+
+    const ESSENTIAL_PRESET_KEYS = ['ob', 'fvg', 'orbRange'];
 
     const setLayerGroupState = (keys, nextValue) => {
       for (const k of keys) {
@@ -2080,7 +2277,7 @@
       });
     }
 
-    // Master sidebar button: Activates all if not all active; otherwise turns all off
+    // Master sidebar button (in Capas tab): Activates ALL 10 layers for power users, or turns all off
     if (btnToggleAllLayers) {
       btnToggleAllLayers.addEventListener('click', () => {
         const allOn = ALL_VISUAL_LAYER_KEYS.every(k => activeToggles[k]);
@@ -2088,11 +2285,17 @@
       });
     }
 
-    // Floating quick pill on chart: If any layer is on -> clears chart immediately; if 0 layers -> turns all on
+    // Floating quick pill on chart: Activates clean ESSENTIAL preset (OB + FVG + ORB High/Low) instead of cluttering with all 10!
     if (chartToggleAllLayersBtn) {
       chartToggleAllLayersBtn.addEventListener('click', () => {
         const anyOn = ALL_VISUAL_LAYER_KEYS.some(k => activeToggles[k]);
-        setLayerGroupState(ALL_VISUAL_LAYER_KEYS, !anyOn);
+        if (anyOn) {
+          setLayerGroupState(ALL_VISUAL_LAYER_KEYS, false);
+        } else {
+          for (const k of ALL_VISUAL_LAYER_KEYS) activeToggles[k] = ESSENTIAL_PRESET_KEYS.includes(k);
+          syncMasterLayerUI();
+          runAnalysis(currentTimeframe);
+        }
       });
     }
 
@@ -2304,7 +2507,8 @@
         }
         MyTrades.addTrade(pendingEntrySignal, price);
         closeEntryModal();
-        renderMyTrades();
+        renderMyTrades({ forceFull: true });
+        renderTracker({ forceFull: true });
         playSignalSound('high');
       });
     }
@@ -2334,9 +2538,20 @@
         }
         MyTrades.closeTrade(pendingCloseTradeId, price, 'manual');
         closeCloseModal();
-        renderMyTrades();
+        renderMyTrades({ forceFull: true });
+        renderTracker({ forceFull: true });
       });
     }
+
+    // Global Escape key handler to close any open modal overlay + open dropdown cleanly
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        document.querySelectorAll('.guide-overlay.visible').forEach(ov => ov.classList.remove('visible'));
+        pendingEntrySignal = null;
+        pendingCloseTradeId = null;
+        if (assetDropdown) assetDropdown.classList.remove('open');
+      }
+    });
 
     // =========================================================================
     // CENTINELA DE NOTICIAS BTCUSDT & LABORATORIO BACKTESTING UI WIRING
@@ -2594,16 +2809,29 @@
     if (entryOverlay) entryOverlay.classList.add('visible');
   };
 
+  window.closeTradeAtMarket = function (tradeId) {
+    if (!tradeId) return;
+    const trade = MyTrades.getTrade(tradeId);
+    const livePrice = candleData[currentTimeframe] && candleData[currentTimeframe].length > 0
+      ? candleData[currentTimeframe][candleData[currentTimeframe].length - 1].close
+      : (trade ? trade.entryPrice : 0);
+    if (!livePrice) return;
+    MyTrades.closeTrade(tradeId, livePrice, 'manual');
+    renderMyTrades({ forceFull: true });
+    renderTracker({ forceFull: true });
+  };
+
   window.closeTradeAtPrice = function (tradeId, closePrice, reason) {
     if (!tradeId || !closePrice) return;
     MyTrades.closeTrade(tradeId, closePrice, reason);
-    renderMyTrades();
+    renderMyTrades({ forceFull: true });
+    renderTracker({ forceFull: true });
   };
 
   window.setTradeBreakeven = function (tradeId) {
     if (!tradeId) return;
     MyTrades.setBreakeven(tradeId);
-    renderMyTrades();
+    renderMyTrades({ forceFull: true });
   };
 
   window.openManualCloseModal = function (tradeId) {
@@ -2638,105 +2866,150 @@
     if (closeOverlay) closeOverlay.classList.add('visible');
   };
 
-  function renderMyTrades() {
+  function renderMyTrades(opts = {}) {
+    const forceFull = !!opts.forceFull;
     const trades = MyTrades.getOpen();
     const container = document.getElementById('myTradesList');
     const currentPrice = candleData[currentTimeframe] && candleData[currentTimeframe].length > 0
       ? candleData[currentTimeframe][candleData[currentTimeframe].length - 1].close : 0;
 
-    // Draw active trades directly on the chart
+    // Draw active trades directly on the chart (already zero-flicker via activeTradePriceLines Map)
     drawMyTrades(currentPrice);
 
-    if (!container) return;
+    // Sync stats counters immediately
+    const myStats = MyTrades.getStats();
+    const wrEl = document.getElementById('simWinRate');
+    const wEl = document.getElementById('simWins');
+    const lEl = document.getElementById('simLosses');
+    const aEl = document.getElementById('simActive');
+    if (wrEl) wrEl.textContent = myStats.total > 0 ? myStats.winRate : 'Nuevo';
+    if (wEl) wEl.textContent = myStats.wins;
+    if (lEl) lEl.textContent = myStats.losses;
+    if (aEl) aEl.textContent = trades.length;
 
-    if (trades.length === 0) {
-      container.innerHTML = '<div class="no-signals onboarding-state">📈 ¿Ejecutaste un trade? Presiona "📍 Entré" en una de las Señales Recomendadas abajo.</div>';
-    } else {
-      container.innerHTML = trades.map(t => {
-        const pnlToTP = t.type === 'long'
-          ? ((t.tp - t.entryPrice) / t.entryPrice * 100).toFixed(2)
-          : ((t.entryPrice - t.tp) / t.entryPrice * 100).toFixed(2);
-        const pnlToSL = t.type === 'long'
-          ? ((t.sl - t.entryPrice) / t.entryPrice * 100).toFixed(2)
-          : ((t.entryPrice - t.sl) / t.entryPrice * 100).toFixed(2);
-
-        let currentPnl = 0;
-        if (currentPrice > 0) {
-          currentPnl = t.type === 'long'
-            ? ((currentPrice - t.entryPrice) / t.entryPrice * 100).toFixed(2)
-            : ((t.entryPrice - currentPrice) / t.entryPrice * 100).toFixed(2);
+    if (container) {
+      if (trades.length === 0) {
+        if (forceFull || _lastOpenTradesSignature !== 'EMPTY') {
+          _lastOpenTradesSignature = 'EMPTY';
+          container.innerHTML = '<div class="no-signals onboarding-state">📈 ¿Ejecutaste un trade? Presiona "📍 Entré" en una de las Señales Recomendadas arriba.</div>';
         }
+      } else {
+        const openSig = trades.map(t => `${t.id}:${t.entryPrice}:${t.sl}:${t.tp}:${t.isBreakeven ? 1 : 0}`).join('|');
 
-        const pnlClass = parseFloat(currentPnl) >= 0 ? 'positive' : 'negative';
-        const time = new Date(t.enteredAt).toLocaleString('es-ES', { hour: '2-digit', minute: '2-digit' });
+        if (!forceFull && _lastOpenTradesSignature === openSig && container.querySelectorAll('.open-trade-card').length === trades.length) {
+          // IN-PLACE FAST TICK UPDATE: updates PnL, current price & market close button text without rebuilding DOM!
+          for (const t of trades) {
+            const cardEl = container.querySelector(`.open-trade-card[data-trade-id="${t.id}"]`);
+            if (!cardEl) continue;
+            let currentPnl = '0.00';
+            if (currentPrice > 0) {
+              currentPnl = t.type === 'long'
+                ? ((currentPrice - t.entryPrice) / t.entryPrice * 100).toFixed(2)
+                : ((t.entryPrice - currentPrice) / t.entryPrice * 100).toFixed(2);
+            }
+            const pnlPositive = parseFloat(currentPnl) >= 0;
+            const pnlEl = cardEl.querySelector('[data-role="trade-pnl"]');
+            if (pnlEl) {
+              pnlEl.textContent = `${pnlPositive ? '+' : ''}${currentPnl}%`;
+              pnlEl.className = `position-pnl ${pnlPositive ? 'positive' : 'negative'}`;
+            }
+            const currEl = cardEl.querySelector('[data-role="trade-curr-price"]');
+            if (currEl) currEl.textContent = `$${fp(currentPrice)}`;
+            const mktBtn = cardEl.querySelector('[data-role="trade-mkt-btn"]');
+            if (mktBtn) mktBtn.textContent = `⚡ Mercado ($${fp(currentPrice)})`;
+          }
+        } else {
+          _lastOpenTradesSignature = openSig;
+          container.innerHTML = trades.map(t => {
+            const pnlToTP = t.type === 'long'
+              ? ((t.tp - t.entryPrice) / t.entryPrice * 100).toFixed(2)
+              : ((t.entryPrice - t.tp) / t.entryPrice * 100).toFixed(2);
+            const pnlToSL = t.type === 'long'
+              ? ((t.sl - t.entryPrice) / t.entryPrice * 100).toFixed(2)
+              : ((t.entryPrice - t.sl) / t.entryPrice * 100).toFixed(2);
 
-        return `
-          <div class="signal-card ${t.type}">
-            <div class="signal-header">
-              <span class="signal-type ${t.type}">${t.type === 'long' ? '↑ LONG' : '↓ SHORT'}</span>
-              ${t.isBreakeven ? '<span class="badge-be-active">🛡️ Breakeven</span>' : ''}
-              <span class="position-pnl ${pnlClass}">${currentPnl >= 0 ? '+' : ''}${currentPnl}%</span>
-            </div>
-            <div class="signal-details">
-              <div class="signal-detail"><span class="signal-detail-label">Mi Entrada</span><span class="signal-detail-value">${fp(t.entryPrice)}</span></div>
-              <div class="signal-detail"><span class="signal-detail-label">Precio Actual</span><span class="signal-detail-value">${fp(currentPrice)}</span></div>
-              <div class="signal-detail"><span class="signal-detail-label">Hora</span><span class="signal-detail-value">${time}</span></div>
-            </div>
-            <div class="trade-targets">
-              <div class="trade-target tp">
-                <span class="target-label">TP: ${fp(t.tp)}</span>
-                <span class="target-pnl">+${pnlToTP}%</span>
-              </div>
-              <div class="trade-target sl">
-                <span class="target-label">SL: ${fp(t.sl)}</span>
-                <span class="target-pnl">${pnlToSL}%</span>
-              </div>
-            </div>
-            <div class="trade-actions">
-              <button class="btn-action-market" onclick="closeTradeAtPrice('${t.id}', ${currentPrice}, 'manual')" title="Cerrar al precio de mercado actual">⚡ Mercado (${fp(currentPrice)})</button>
-              ${!t.isBreakeven ? `<button class="btn-action-be" onclick="setTradeBreakeven('${t.id}')" title="Mover Stop Loss al precio de entrada">🛡️ Breakeven</button>` : ''}
-              <button class="btn-close-tp" onclick="closeTradeAtPrice('${t.id}', ${t.tp}, 'tp')">✅ TP</button>
-              <button class="btn-close-sl" onclick="closeTradeAtPrice('${t.id}', ${t.sl}, 'sl')">❌ SL</button>
-              <button class="btn-close-manual" onclick="openManualCloseModal('${t.id}')">✏️ Editar Cierre</button>
-            </div>
-          </div>`;
-      }).join('');
+            let currentPnl = '0.00';
+            if (currentPrice > 0) {
+              currentPnl = t.type === 'long'
+                ? ((currentPrice - t.entryPrice) / t.entryPrice * 100).toFixed(2)
+                : ((t.entryPrice - currentPrice) / t.entryPrice * 100).toFixed(2);
+            }
+
+            const pnlPositive = parseFloat(currentPnl) >= 0;
+            const pnlClass = pnlPositive ? 'positive' : 'negative';
+            const time = new Date(t.enteredAt).toLocaleString('es-ES', { hour: '2-digit', minute: '2-digit' });
+
+            return `
+              <div class="signal-card open-trade-card ${t.type}" data-trade-id="${t.id}">
+                <div class="signal-header">
+                  <span class="signal-type ${t.type}">${t.type === 'long' ? '↑ LONG' : '↓ SHORT'}</span>
+                  ${t.isBreakeven ? '<span class="badge-be-active">🛡️ Breakeven</span>' : ''}
+                  <span class="position-pnl ${pnlClass}" data-role="trade-pnl">${pnlPositive ? '+' : ''}${currentPnl}%</span>
+                </div>
+                <div class="signal-details">
+                  <div class="signal-detail"><span class="signal-detail-label">Mi Entrada</span><span class="signal-detail-value">$${fp(t.entryPrice)}</span></div>
+                  <div class="signal-detail"><span class="signal-detail-label">Precio Actual</span><span class="signal-detail-value" data-role="trade-curr-price">$${fp(currentPrice)}</span></div>
+                  <div class="signal-detail"><span class="signal-detail-label">Hora</span><span class="signal-detail-value">${time}</span></div>
+                </div>
+                <div class="trade-targets">
+                  <div class="trade-target tp">
+                    <span class="target-label">TP: $${fp(t.tp)}</span>
+                    <span class="target-pnl">+${pnlToTP}%</span>
+                  </div>
+                  <div class="trade-target sl">
+                    <span class="target-label">SL: $${fp(t.sl)}</span>
+                    <span class="target-pnl">${pnlToSL}%</span>
+                  </div>
+                </div>
+                <div class="trade-actions">
+                  <button type="button" class="btn-action-market" data-role="trade-mkt-btn" onclick="closeTradeAtMarket('${t.id}')" title="Cerrar al precio de mercado actual">⚡ Mercado ($${fp(currentPrice)})</button>
+                  ${!t.isBreakeven ? `<button type="button" class="btn-action-be" onclick="setTradeBreakeven('${t.id}')" title="Mover Stop Loss al precio de entrada">🛡️ Breakeven</button>` : ''}
+                  <button type="button" class="btn-close-tp" onclick="closeTradeAtPrice('${t.id}', ${t.tp}, 'tp')">✅ TP</button>
+                  <button type="button" class="btn-close-sl" onclick="closeTradeAtPrice('${t.id}', ${t.sl}, 'sl')">❌ SL</button>
+                  <button type="button" class="btn-close-manual" onclick="openManualCloseModal('${t.id}')">✏️ Editar Cierre</button>
+                </div>
+              </div>`;
+          }).join('');
+        }
+      }
     }
 
-    // Closed trades
-    const closed = MyTrades.getClosed(15);
+    // Closed trades (Last 10 operations inside collapsible drawer)
+    const closed = MyTrades.getClosed(10);
+    const countBadge = document.getElementById('closedTradesCountBadge');
+    if (countBadge) countBadge.textContent = closed.length;
+
     const hc = document.getElementById('myTradesHistory');
     if (!hc) return;
 
+    const closedSig = closed.map(t => `${t.id}:${t.closedAt}`).join('|');
+    if (!forceFull && _lastClosedTradesSignature === closedSig) return;
+    _lastClosedTradesSignature = closedSig;
+
     if (closed.length === 0) {
-      hc.innerHTML = '<div class="no-signals onboarding-state">📋 Tu historial y estadísticas de acierto se calcularán una vez cierres tu primera operación.</div>';
+      hc.innerHTML = '<div class="no-signals onboarding-state" style="padding:10px 4px;">📋 Tu historial aparecerá aquí una vez cierres tu primera operación.</div>';
     } else {
-      const stats = MyTrades.getStats();
-      hc.innerHTML = `
-        <div class="my-stats">
-          <span class="my-stat">WR: <b>${stats.winRate}</b></span>
-          <span class="my-stat win">G: <b>${stats.wins}</b></span>
-          <span class="my-stat loss">P: <b>${stats.losses}</b></span>
-        </div>` +
-        closed.map(t => {
-          const time = new Date(t.closedAt).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-          const pnl = t.pnlPercent;
-          const emoji = parseFloat(pnl) >= 0 ? '✅' : '❌';
-          return `
-            <div class="history-item ${t.type} ${parseFloat(pnl) >= 0 ? 'win' : 'loss'}">
-              <div class="history-item-header">
-                <span class="history-type ${t.type}">${emoji} ${t.type.toUpperCase()}</span>
-                <span class="history-time">${time}</span>
-                <span class="history-pnl ${parseFloat(pnl) >= 0 ? 'positive' : 'negative'}">${pnl}%</span>
-              </div>
-              <div class="history-risk">
-                <div class="history-risk-item"><span class="history-risk-label">Entrada</span><span class="history-risk-value">${fp(t.entryPrice)}</span></div>
-                <div class="history-risk-item"><span class="history-risk-label">Cierre</span><span class="history-risk-value">${fp(t.closePrice)}</span></div>
-                <div class="history-risk-item"><span class="history-risk-label">Razón</span><span class="history-risk-value">${t.closeReason === 'tp' ? 'TP' : t.closeReason === 'sl' ? 'SL' : 'Manual'}</span></div>
-                <div class="history-risk-item"><span class="history-risk-label">R:R</span><span class="history-risk-value">1:${t.rr}</span></div>
-              </div>
-            </div>`;
-        }).join('');
+      hc.innerHTML = closed.map(t => {
+        const time = new Date(t.closedAt).toLocaleString('es-CL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+        const pnlNum = parseFloat(t.pnlPercent);
+        const isWin = pnlNum >= 0;
+        const emoji = isWin ? '✅' : '❌';
+        const reasonTxt = t.closeReason === 'tp' ? 'TP' : t.closeReason === 'sl' ? 'SL' : 'Mercado';
+        return `
+          <div class="history-item ${t.type} ${isWin ? 'win' : 'loss'}">
+            <div class="history-item-header">
+              <span class="history-type ${t.type}">${emoji} ${t.type.toUpperCase()}</span>
+              <span class="history-time">${time}</span>
+              <span class="history-pnl ${isWin ? 'positive' : 'negative'}">${isWin ? '+' : ''}${t.pnlPercent}%</span>
+            </div>
+            <div class="history-risk">
+              <div class="history-risk-item"><span class="history-risk-label">Entrada</span><span class="history-risk-value">$${fp(t.entryPrice)}</span></div>
+              <div class="history-risk-item"><span class="history-risk-label">Salida</span><span class="history-risk-value">$${fp(t.closePrice)}</span></div>
+              <div class="history-risk-item"><span class="history-risk-label">Cierre</span><span class="history-risk-value">${reasonTxt}</span></div>
+              <div class="history-risk-item"><span class="history-risk-label">R:R</span><span class="history-risk-value">1:${t.rr}</span></div>
+            </div>
+          </div>`;
+      }).join('');
     }
   }
 
@@ -3216,6 +3489,7 @@
 
   /** Refreshes the message queue and advances to next message. Called on timer. */
   function rotateTicker() {
+    if (_activeAssetMode === 'VOO') return;
     _tickerMessages = buildDiagnosticMessages();
     if (_tickerMessages.length === 0) return;
 
@@ -3398,15 +3672,17 @@
     }
 
     if (eventsEl) {
-      const topEvents = (rep.events || []).slice(0, 8);
-      if (topEvents.length === 0) {
-        eventsEl.innerHTML = '<div class="no-signals" style="padding:6px 0;">Sin titulares de volatilidad crítica en las últimas 24h.</div>';
+      const allEvents = rep.events || [];
+      const showAll = eventsEl.dataset.expanded === '1';
+      const visibleEvents = showAll ? allEvents.slice(0, 14) : allEvents.slice(0, 5);
+      if (visibleEvents.length === 0) {
+        eventsEl.innerHTML = '<div class="no-signals" style="padding:6px 0;">Sin titulares macro o BTC de alta volatilidad en las últimas 24h.</div>';
       } else {
-        eventsEl.innerHTML = topEvents.map(ev => {
+        const itemsHtml = visibleEvents.map(ev => {
           const pClass = ev.priority === 'P1' ? 'p1-counter' : ev.priority === 'P2' ? 'p2' : 'p3';
           const chBadge = ev.channel === 'direct'
             ? '<span class="sentinel-ch-tag direct">BTC DIRECTO</span>'
-            : '<span class="sentinel-ch-tag indirect">USD INDIRECTO</span>';
+            : '<span class="sentinel-ch-tag indirect">USD MACRO</span>';
           const bIcon = ev.bias === 'bullish' ? '🟢 ↑' : ev.bias === 'bearish' ? '🔴 ↓' : '🟡 ↔';
           return `
             <div class="sentinel-event-item">
@@ -3420,9 +3696,16 @@
             </div>
           `;
         }).join('');
+        const moreBtnHtml = allEvents.length > 5
+          ? `<button type="button" class="btn-mini-action" style="width:100%;margin-top:4px;" onclick="const el=document.getElementById('sentinelEventsList');el.dataset.expanded=el.dataset.expanded==='1'?'0':'1';window._refreshSentinelList&&window._refreshSentinelList();">
+              ${showAll ? '▲ Mostrar solo top 5 catalizadores' : `▼ Ver los ${Math.min(14, allEvents.length)} catalizadores detectados`}
+            </button>`
+          : '';
+        eventsEl.innerHTML = itemsHtml + moreBtnHtml;
       }
     }
   }
+  window._refreshSentinelList = renderNewsSentinelUI;
 
   function renderLearnedRulesUI() {
     if (typeof BacktestLab === 'undefined') return;
@@ -3561,6 +3844,21 @@
     if (!report || !report.results) return;
 
     const ev = report.liveEvidence;
+    const bestRecGlobal = report.bestHypothesis;
+    const autoBestBtn = document.getElementById('btAutoLearnBestBtn');
+    if (autoBestBtn) {
+      if (bestRecGlobal) {
+        autoBestBtn.disabled = false;
+        autoBestBtn.style.opacity = '1';
+        autoBestBtn.style.cursor = 'pointer';
+        autoBestBtn.textContent = '🛡️ Activar Mejor Filtro Recomendado';
+      } else {
+        autoBestBtn.disabled = true;
+        autoBestBtn.style.opacity = '0.48';
+        autoBestBtn.style.cursor = 'not-allowed';
+        autoBestBtn.textContent = '✓ Modo Estándar ya es Óptimo aquí';
+      }
+    }
     const profile = BacktestLab.getLearnedProfile();
     const isHypActive = (hypId) =>
       (profile.p1 && profile.p1.hypothesisId === hypId) ||

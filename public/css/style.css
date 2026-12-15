@@ -4364,6 +4364,159 @@ body {
   color: #ff7b72;
 }
 
+/* =========================================================================
+   UX AUDIT POLISH: 2x2 LEVELS, DROPDOWN Z-INDEX, OFFLINE DOT, DRAWER & TOAST
+   ========================================================================= */
+.app-header {
+  position: relative;
+  z-index: 1200;
+}
+
+.asset-dropdown {
+  z-index: 1250;
+}
+
+.asset-dropdown-menu {
+  z-index: 1300 !important;
+  top: calc(100% + 7px);
+}
+
+/* Spacious 2x2 Signal Levels Strip — Zero price truncation */
+.signal-levels-strip.grid-2x2 {
+  grid-template-columns: 1fr 1fr;
+  gap: 7px 10px;
+  padding: 8px 10px;
+}
+
+.signal-levels-strip.grid-2x2 .sig-lvl-val {
+  font-size: 12.5px;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* Entered Signal Button State */
+.btn-entered.is-entered {
+  background: rgba(0, 230, 118, 0.14);
+  border-color: rgba(0, 230, 118, 0.45);
+  color: #00e676;
+}
+
+/* Explicit Disconnected / Offline Status Indicator */
+.status-dot.disconnected {
+  background: #ff5252 !important;
+  box-shadow: 0 0 8px rgba(255, 82, 82, 0.75) !important;
+  animation: none;
+}
+
+.status-dot.polling {
+  background: #ffd700 !important;
+  box-shadow: 0 0 8px rgba(255, 215, 0, 0.6) !important;
+}
+
+/* VOO ETF Isolated Notice inside Signals Sidebar */
+.voo-mode-notice {
+  font-style: normal;
+  line-height: 1.48;
+  padding: 12px;
+  border-radius: 8px;
+  background: rgba(88, 166, 255, 0.07);
+  border: 1px solid rgba(88, 166, 255, 0.25);
+  color: var(--text-primary);
+  text-align: left;
+}
+
+/* Collapsible Closed Trades Drawer below Rendimiento */
+.closed-trades-drawer {
+  margin-top: 10px;
+  background: rgba(13, 17, 23, 0.65);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+
+.closed-trades-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  list-style: none;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+.closed-trades-summary::-webkit-details-marker {
+  display: none;
+}
+
+.closed-trades-summary:hover {
+  color: var(--text-primary);
+}
+
+.closed-trades-count {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(88, 166, 255, 0.14);
+  color: #58a6ff;
+  border: 1px solid rgba(88, 166, 255, 0.3);
+}
+
+/* Contexto Institucional clean wrapping */
+#marketContext .context-item {
+  gap: 10px;
+  align-items: flex-start;
+}
+
+#marketContext .context-value {
+  text-align: right;
+  max-width: 68%;
+  line-height: 1.35;
+}
+
+/* Welcome Registration Toast */
+.welcome-pdf-toast {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10500;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: rgba(16, 28, 22, 0.96);
+  border: 1px solid rgba(0, 230, 118, 0.48);
+  color: #e6edf3;
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.welcome-pdf-toast.hiding {
+  opacity: 0;
+  transform: translate(-50%, 10px);
+}
+
+.welcome-pdf-toast button {
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 2px 4px;
+}
+
+.welcome-pdf-toast button:hover {
+  color: #fff;
+}
+
+
 
 
 

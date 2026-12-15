@@ -23,11 +23,13 @@ const MyTrades = (function () {
   function addTrade(signal, entryPrice) {
     const trade = {
       id: `mt_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+      signalId: signal.id || null,
+      strategy: signal.strategy || 'SMC',
       type: signal.type,
       entryPrice: entryPrice,
-      sl: signal.sl,
+      sl: signal.refined ? signal.refined.sl : signal.sl,
       tp: signal.tp,
-      rr: signal.rr,
+      rr: signal.refined ? signal.refined.rr : signal.rr,
       confidence: signal.confidence,
       reason: signal.reason,
       timeframe: signal.timeframe,
@@ -40,6 +42,11 @@ const MyTrades = (function () {
     openTrades.push(trade);
     save();
     return trade;
+  }
+
+  function hasEnteredSignal(signalId) {
+    if (!signalId) return false;
+    return openTrades.some(t => t.signalId === signalId) || closedTrades.some(t => t.signalId === signalId);
   }
 
   function setBreakeven(tradeId) {
@@ -97,6 +104,7 @@ const MyTrades = (function () {
 
   return {
     addTrade,
+    hasEnteredSignal,
     setBreakeven,
     updateTradeSL,
     closeTrade,
