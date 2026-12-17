@@ -477,8 +477,10 @@
       }
 
       if (anyMacroUpdated || activeTfUpdated) {
-        delete _liveLevelsByTf[currentTimeframe];
+        for (const tfKey of deepTfs) delete _liveLevelsByTf[tfKey];
         runAnalysis(currentTimeframe);
+        const btTf = (_lastBacktestReport && _lastBacktestReport.timeframe) || (currentTimeframe === '1m' || currentTimeframe === '1d' ? '15m' : currentTimeframe);
+        executeBacktestSuite(btTf);
       }
     })();
 
@@ -1154,7 +1156,7 @@
     // Keep live SMC levels cached per timeframe (enriched with deep Multi-Year Macro Zones from 1W/1D/4H)
     // and dynamically update the Analysis tab's "Ahead Radar" & trigger ranking in real time
     const macroZones = (htfAnalysis && htfAnalysis.macroMap && htfAnalysis.macroMap.zones) || [];
-    _liveLevelsByTf[tf] = { structure, obs, fvgs, liquidity, pd, macroZones };
+    _liveLevelsByTf[tf] = { structure, obs, fvgs, liquidity, pd, volume, macroZones };
     if (_lastBacktestReport && _lastBacktestReport.timeframe === tf && candles.length > 0) {
       refreshLiveAnalysisAheadRadar(candles[candles.length - 1].close);
     }
@@ -3826,6 +3828,7 @@
       fvgs: SMC.detectFVG(cArr),
       liquidity: SMC.detectLiquidity(cArr, st),
       pd: SMC.calculatePremiumDiscount(cArr, st),
+      volume: SMC.analyzeVolume(cArr),
       macroZones
     };
     _liveLevelsByTf[targetTf] = lvls;
@@ -3848,8 +3851,22 @@
     if (!price) return;
 
     const liveLevels = buildLiveLevelsForTf(targetTf);
-    const radar = BacktestLab.evaluateAheadLevels(price, liveLevels, null, null);
     const ev = _lastBacktestReport.liveEvidence;
+
+    // If live price crossed the chart's Equilibrium line (Discount <-> Premium) or Structure Trend changed,
+    // immediately recompute the full Verdict Card so the diagnosis never lags behind the chart!
+    if (liveLevels && ev && ev.fingerprint) {
+      const livePdPos = (liveLevels.pd && typeof liveLevels.pd.equilibrium === 'number')
+        ? (price > liveLevels.pd.equilibrium ? 'premium' : price < liveLevels.pd.equilibrium ? 'discount' : 'equilibrium')
+        : ev.fingerprint.pdPosition;
+      const liveTrend = (liveLevels.structure && liveLevels.structure.trend) || ev.fingerprint.swingTrend;
+      if (livePdPos !== ev.fingerprint.pdPosition || liveTrend !== ev.fingerprint.swingTrend) {
+        executeBacktestSuite(targetTf);
+        return;
+      }
+    }
+
+    const radar = BacktestLab.evaluateAheadLevels(price, liveLevels, null, null);
     ev.aheadRadar = radar;
 
     const nearestKey = radar.nearest ? radar.nearest.key : null;
@@ -4425,7 +4442,7 @@
           <div class="lab-verdict-headline">${ev.verdict.headline}</div>
           <div class="lab-fingerprint-chips">
             <span class="lab-fp-chip">Tendencia: <b>${ev.fingerprint.trendTxt}</b></span>
-            <span class="lab-fp-chip">Zona: <b>${ev.fingerprint.pdTxt.split(' ')[0]}</b></span>
+            <span class="lab-fp-chip" title="${ev.fingerprint.equilibrium ? `Equilibrio en gráfico: $${fp(ev.fingerprint.equilibrium)}` : ''}">Zona: <b style="color:${ev.fingerprint.pdPosition === 'discount' ? '#26a69a' : ev.fingerprint.pdPosition === 'premium' ? '#ef5350' : 'var(--text-primary)'};">${ev.fingerprint.pdTxt.split(' ')[0]}</b></span>
             <span class="lab-fp-chip">Vol: <b>${ev.fingerprint.volTxt}</b></span>
           </div>
           <p class="lab-verdict-summary">${ev.verdict.summary}</p>

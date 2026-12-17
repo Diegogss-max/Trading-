@@ -258,7 +258,7 @@
     return { allowed: true, inKillzone: bucket.inKillzone, bucket };
   }
 
-  function evaluateBarState(candles, idx, ema50, ema200, atr) {
+  function evaluateBarState(candles, idx, ema50, ema200, atr, majorSwings = null) {
     const c = candles[idx];
     const prev = candles[idx - 1];
     const avgR = atr[idx] || 1;
@@ -324,11 +324,25 @@
     const relVol = (c.volume || 0) / avgVol;
     const volBias = buyPct >= 51.5 ? 'bullish' : sellPct >= 51.5 ? 'bearish' : 'neutral';
 
-    // Dealing Range (Premium / Discount)
-    const recentHighs = swingHighs.slice(-5).map(h => h.price);
-    const recentLows = swingLows.slice(-5).map(l => l.price);
-    const rangeHigh = recentHighs.length > 0 ? Math.max(...recentHighs, c.high) : c.high + avgR * 2;
-    const rangeLow = recentLows.length > 0 ? Math.min(...recentLows, c.low) : c.low - avgR * 2;
+    // Dealing Range (Premium / Discount) — strictly aligned with SMC.calculatePremiumDiscount (lookback=10, last 6 structural swings)
+    let rangeHigh;
+    let rangeLow;
+    const confirmedMajorHighs = majorSwings
+      ? majorSwings.highs.filter(h => h.confirmIdx <= idx).slice(-6)
+      : [];
+    const confirmedMajorLows = majorSwings
+      ? majorSwings.lows.filter(l => l.confirmIdx <= idx).slice(-6)
+      : [];
+
+    if (confirmedMajorHighs.length > 0 && confirmedMajorLows.length > 0) {
+      rangeHigh = Math.max(...confirmedMajorHighs.map(h => h.price));
+      rangeLow = Math.min(...confirmedMajorLows.map(l => l.price));
+    } else {
+      const recentHighs = swingHighs.slice(-6).map(h => h.price);
+      const recentLows = swingLows.slice(-6).map(l => l.price);
+      rangeHigh = recentHighs.length > 0 ? Math.max(...recentHighs) : c.high + avgR * 2;
+      rangeLow = recentLows.length > 0 ? Math.min(...recentLows) : c.low - avgR * 2;
+    }
     const eq = (rangeHigh + rangeLow) / 2;
     const pdPosition = c.close < eq ? 'discount' : c.close > eq ? 'premium' : 'equilibrium';
 
@@ -480,16 +494,39 @@
    * Precomputes bar states once per 1,000-candle series so both Playbook Diagnostics
    * and Filter Comparisons execute in <15ms without redundant work.
    */
+  function precomputeMajorStructuralSwings(closed, lookback = 10) {
+    const highs = [];
+    const lows = [];
+    if (!closed || closed.length < lookback * 2 + 1) return { highs, lows };
+    for (let i = lookback; i < closed.length - lookback; i++) {
+      let isHigh = true;
+      let isLow = true;
+      for (let j = 1; j <= lookback; j++) {
+        if (closed[i].high < closed[i - j].high || closed[i].high <= closed[i + j].high) {
+          isHigh = false;
+        }
+        if (closed[i].low > closed[i - j].low || closed[i].low >= closed[i + j].low) {
+          isLow = false;
+        }
+        if (!isHigh && !isLow) break;
+      }
+      if (isHigh) highs.push({ index: i, confirmIdx: i + lookback, price: closed[i].high });
+      if (isLow) lows.push({ index: i, confirmIdx: i + lookback, price: closed[i].low });
+    }
+    return { highs, lows };
+  }
+
   function precomputeBarStates(closed) {
     const ema50 = computeEMASeries(closed, 50);
     const ema200 = computeEMASeries(closed, Math.min(200, Math.floor(closed.length * 0.35)));
     const atr = computeATRSeries(closed, 20);
+    const majorSwings = precomputeMajorStructuralSwings(closed, 10);
     const startIdx = Math.max(65, Math.min(120, Math.floor(closed.length * 0.15)));
     const states = new Array(closed.length).fill(null);
     for (let i = startIdx; i < closed.length; i++) {
-      states[i] = evaluateBarState(closed, i, ema50, ema200, atr);
+      states[i] = evaluateBarState(closed, i, ema50, ema200, atr, majorSwings);
     }
-    return { states, startIdx, ema50, ema200, atr };
+    return { states, startIdx, ema50, ema200, atr, majorSwings };
   }
 
   function simulateHypothesis(candles, hypothesis, simOptions = {}, precomputed = null) {
@@ -1021,9 +1058,48 @@
     const lastIdx = closed.length - 1;
     const lastBar = closed[lastIdx];
     const currentPrice = Number(liveOptions.currentPrice) > 0 ? Number(liveOptions.currentPrice) : lastBar.close;
-    const nowState = cache.states[lastIdx] || evaluateBarState(closed, lastIdx, cache.ema50, cache.ema200, cache.atr);
+    const rawNowState = cache.states[lastIdx] || evaluateBarState(closed, lastIdx, cache.ema50, cache.ema200, cache.atr, cache.majorSwings);
+    const lvls = liveOptions.liveLevels || null;
+
+    // Synchronize live fingerprint 100% with the exact SMC Dealing Range (Equilibrium / Premium / Discount),
+    // Structure Trend, and Volume Pressure currently drawn on the chart so there is NEVER a contradiction!
+    const nowState = { ...rawNowState };
+    if (lvls) {
+      if (lvls.pd && typeof lvls.pd.equilibrium === 'number') {
+        nowState.rangeHigh = lvls.pd.rangeHigh;
+        nowState.rangeLow = lvls.pd.rangeLow;
+        nowState.equilibrium = lvls.pd.equilibrium;
+        nowState.pdPosition = currentPrice > lvls.pd.equilibrium
+          ? 'premium'
+          : currentPrice < lvls.pd.equilibrium
+          ? 'discount'
+          : 'equilibrium';
+      } else if (typeof nowState.rangeHigh === 'number' && typeof nowState.rangeLow === 'number') {
+        const eq = (nowState.rangeHigh + nowState.rangeLow) / 2;
+        nowState.equilibrium = eq;
+        nowState.pdPosition = currentPrice > eq ? 'premium' : currentPrice < eq ? 'discount' : 'equilibrium';
+      }
+
+      if (lvls.structure) {
+        if (lvls.structure.trend) {
+          nowState.swingTrend = lvls.structure.trend;
+        }
+        if (typeof lvls.structure.ema200 === 'number') {
+          nowState.emaTrend = currentPrice >= lvls.structure.ema200 ? 'bullish' : 'bearish';
+        }
+      }
+
+      if (lvls.volume && lvls.volume.pressure) {
+        const bp = parseFloat(lvls.volume.pressure.buyPercent);
+        const sp = parseFloat(lvls.volume.pressure.sellPercent);
+        if (!isNaN(bp)) nowState.buyPct = bp;
+        if (!isNaN(sp)) nowState.sellPct = sp;
+        nowState.volBias = lvls.volume.pressure.bias || (nowState.buyPct >= 51.5 ? 'bullish' : nowState.sellPct >= 51.5 ? 'bearish' : 'neutral');
+      }
+    }
+
     const nowSession = classifySessionBucket(lastBar.time);
-    const aheadRadar = evaluateAheadLevels(currentPrice, liveOptions.liveLevels || null, closed, cache);
+    const aheadRadar = evaluateAheadLevels(currentPrice, lvls, closed, cache);
 
     // 1. Current Market Fingerprint
     const trendTxt = nowState.swingTrend === 'bullish' ? 'Alcista' : nowState.swingTrend === 'bearish' ? 'Bajista' : 'Lateral';
@@ -1249,6 +1325,9 @@
         buyPct: Number(nowState.buyPct.toFixed(1)),
         sellPct: Number(nowState.sellPct.toFixed(1)),
         pdPosition: nowState.pdPosition,
+        equilibrium: typeof nowState.equilibrium === 'number' ? Number(nowState.equilibrium.toFixed(2)) : null,
+        rangeHigh: typeof nowState.rangeHigh === 'number' ? Number(nowState.rangeHigh.toFixed(2)) : null,
+        rangeLow: typeof nowState.rangeLow === 'number' ? Number(nowState.rangeLow.toFixed(2)) : null,
         sessionBucket: nowSession.id,
         sessionLabel: nowSession.label,
         trendTxt,
