@@ -1190,7 +1190,9 @@
       priceLineVisible: false,
       lastValueVisible: lastValueVisible,
       crosshairMarkerVisible: false,
-      title: title
+      title: title,
+      // Never let horizontal POI/structure overlay lines stretch or squash the candlestick vertical auto-scale!
+      autoscaleInfoProvider: () => null
     });
     series.setData([
       { time: startTime, value: price },
@@ -1231,9 +1233,14 @@
       }
     }
 
-    // ORDER BLOCKS - Solid thick lines, starting at ob.startTime
+    const liveRefPrice = candles[candles.length - 1].close;
+
+    // ORDER BLOCKS - Solid thick lines, starting at ob.startTime (prioritize closest active OBs to current price)
     if (activeToggles.ob) {
-      for (const ob of obs.slice(-5)) {
+      const sortedObs = [...obs]
+        .sort((a, b) => Math.abs((a.top + a.bottom) / 2 - liveRefPrice) - Math.abs((b.top + b.bottom) / 2 - liveRefPrice))
+        .slice(0, 6);
+      for (const ob of sortedObs) {
         const isBull = ob.type === 'ob_bullish';
         const color = isBull ? '#00e676' : '#ff1744';
         const topLine = drawBoundedLine(ob.startTime, lastCandleTime, ob.top, color, 3, 0, isBull ? 'OB Bull' : 'OB Bear');
@@ -1243,9 +1250,12 @@
       }
     }
 
-    // FVGs - Dashed lines, starting at fvg.endTime (or startTime fallback)
+    // FVGs - Dashed lines, starting at fvg.endTime (prioritize closest active FVGs to current price)
     if (activeToggles.fvg) {
-      for (const fvg of fvgs.slice(-5)) {
+      const sortedFvgs = [...fvgs]
+        .sort((a, b) => Math.abs((a.top + a.bottom) / 2 - liveRefPrice) - Math.abs((b.top + b.bottom) / 2 - liveRefPrice))
+        .slice(0, 6);
+      for (const fvg of sortedFvgs) {
         const isBull = fvg.type === 'fvg_bullish';
         const color = isBull ? '#ce93d8' : '#ffb74d';
         const start = fvg.endTime || fvg.startTime;
@@ -1256,9 +1266,12 @@
       }
     }
 
-    // LIQUIDITY - Dotted yellow lines, starting at liq.time
+    // LIQUIDITY - Dotted yellow lines, starting at liq.time (prioritize closest unswept pools to current price)
     if (activeToggles.liq) {
-      for (const liq of liquidity.slice(-6)) {
+      const sortedLiq = [...liquidity]
+        .sort((a, b) => Math.abs(a.price - liveRefPrice) - Math.abs(b.price - liveRefPrice))
+        .slice(0, 6);
+      for (const liq of sortedLiq) {
         const isHigh = liq.type.includes('high');
         const line = drawBoundedLine(liq.time, lastCandleTime, liq.price, '#ffd600', 2, 3, isHigh ? 'LIQ High' : 'LIQ Low');
         if (line) drawnObjects.liquidity.push(line);
@@ -1371,7 +1384,8 @@
             lineStyle: 2,
             priceLineVisible: false,
             lastValueVisible: false,
-            crosshairMarkerVisible: false
+            crosshairMarkerVisible: false,
+            autoscaleInfoProvider: () => null
           });
           kzSeries.setData([
             { time: w.startTime, value: pHigh + pad },
@@ -1385,7 +1399,8 @@
             lineStyle: 2,
             priceLineVisible: false,
             lastValueVisible: false,
-            crosshairMarkerVisible: false
+            crosshairMarkerVisible: false,
+            autoscaleInfoProvider: () => null
           });
           kzSeriesBot.setData([
             { time: w.startTime, value: pLow - pad },
