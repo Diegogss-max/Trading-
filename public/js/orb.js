@@ -1200,7 +1200,7 @@ const ORB = (function () {
 
     if (typeof SMC !== 'undefined') {
       const struct15m = (smcContext && smcContext.structure) ||
-        (candles15m && candles15m.length >= 30 ? SMC.analyzeStructure(candles15m) : null);
+        (candles15m && candles15m.length >= 30 ? SMC.analyzeStructure(candles15m, '15m') : null);
       current15mTrend = struct15m ? (struct15m.currentTrend !== 'neutral' ? struct15m.currentTrend : struct15m.trend) : 'neutral';
       const vol15m = (smcContext && smcContext.volume) ||
         (candles15m && candles15m.length >= 20 ? SMC.analyzeVolume(candles15m) : null);

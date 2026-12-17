@@ -213,7 +213,7 @@ async function initializeData() {
 function updateHTFAnalysis() {
   for (const tf of ['4h', '1d']) {
     if (candleData[tf] && candleData[tf].length > 50) {
-      const structure = analyzeStructure(candleData[tf]);
+      const structure = analyzeStructure(candleData[tf], tf);
       const obs = detectOrderBlocks(candleData[tf], structure);
       const fvgs = detectFVG(candleData[tf]);
       const liquidity = detectLiquidity(candleData[tf], structure);
@@ -229,7 +229,7 @@ function performAnalysis(timeframe) {
   const candles = candleData[timeframe];
   if (!candles || candles.length < 50) return null;
 
-  const structure = analyzeStructure(candles);
+  const structure = analyzeStructure(candles, timeframe);
   const obs = detectOrderBlocks(candles, structure);
   const fvgs = detectFVG(candles);
   const liquidity = detectLiquidity(candles, structure);
@@ -258,15 +258,18 @@ function performAnalysis(timeframe) {
   const smc15mContext = timeframe === '15m'
     ? { structure, obs, fvgs, liquidity, pd, volume, patterns }
     : (candles15m.length >= 50
-        ? {
-            structure: analyzeStructure(candles15m),
-            obs: detectOrderBlocks(candles15m, analyzeStructure(candles15m)),
-            fvgs: detectFVG(candles15m),
-            liquidity: detectLiquidity(candles15m, analyzeStructure(candles15m)),
-            pd: calculatePremiumDiscount(candles15m, analyzeStructure(candles15m)),
-            volume: analyzeVolume(candles15m),
-            patterns: detectPatterns(candles15m, analyzeStructure(candles15m))
-          }
+        ? (() => {
+            const st15m = analyzeStructure(candles15m, '15m');
+            return {
+              structure: st15m,
+              obs: detectOrderBlocks(candles15m, st15m),
+              fvgs: detectFVG(candles15m),
+              liquidity: detectLiquidity(candles15m, st15m),
+              pd: calculatePremiumDiscount(candles15m, st15m),
+              volume: analyzeVolume(candles15m),
+              patterns: detectPatterns(candles15m, st15m)
+            };
+          })()
         : null);
 
   const orb = analyzeORB({
@@ -349,7 +352,7 @@ function getMTFSummary() {
   for (const tf of TIMEFRAMES) {
     const candles = candleData[tf];
     if (candles && candles.length > 50) {
-      const structure = analyzeStructure(candles);
+      const structure = analyzeStructure(candles, tf);
       summary[tf] = {
         trend: structure.trend,
         lastBos: structure.bos.length > 0 ? structure.bos[structure.bos.length - 1].type : null,

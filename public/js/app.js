@@ -146,7 +146,7 @@
     for (const tf of ['4h', '1d']) {
       if (candleData[tf] && candleData[tf].length > 50) {
         htfAnalysis[tf] = {
-          structure: SMC.analyzeStructure(candleData[tf]),
+          structure: SMC.analyzeStructure(candleData[tf], tf),
           volume: SMC.analyzeVolume(candleData[tf])
         };
       }
@@ -969,7 +969,7 @@
     if (tf === '15m') return { ...currentCtx, macroZones };
     const c15 = candleData['15m'];
     if (!c15 || c15.length < 50) return null;
-    const st = SMC.analyzeStructure(c15);
+    const st = SMC.analyzeStructure(c15, '15m');
     return {
       structure: st,
       obs: SMC.detectOrderBlocks(c15, st),
@@ -999,7 +999,7 @@
     const candles = candleData[tf];
     if (!candles || candles.length < 50) return;
 
-    const structure = SMC.analyzeStructure(candles);
+    const structure = SMC.analyzeStructure(candles, tf);
     const obs = SMC.detectOrderBlocks(candles, structure);
     const fvgs = SMC.detectFVG(candles);
     const liquidity = SMC.detectLiquidity(candles, structure);
@@ -1853,11 +1853,16 @@
     for (const tf of TIMEFRAMES) {
       const el = document.getElementById(`mtf-${tf}`);
       if (el && candleData[tf] && candleData[tf].length > 50) {
-        const s = SMC.analyzeStructure(candleData[tf]);
+        const s = (tf === currentTimeframe && structure) ? structure : SMC.analyzeStructure(candleData[tf], tf);
         el.textContent = s.trend === 'bullish' ? '↑' : s.trend === 'bearish' ? '↓' : '→';
         el.className = `mtf-trend ${s.trend}`;
         const item = el.closest('.mtf-item');
-        if (item) item.classList.toggle('current', tf === currentTimeframe);
+        if (item) {
+          item.classList.toggle('current', tf === currentTimeframe);
+          const swingLbl = s.currentTrend === 'bullish' ? 'Alcista' : s.currentTrend === 'bearish' ? 'Bajista' : 'Neutral';
+          const macroLbl = s.macroTrend === 'bullish' ? 'Alcista' : s.macroTrend === 'bearish' ? 'Bajista' : 'Neutral';
+          item.title = `${tf.toUpperCase()} — Estructura actual: ${swingLbl} · Contexto 1.000v: ${macroLbl}`;
+        }
       }
     }
 
@@ -3970,7 +3975,7 @@
       return _liveLevelsByTf[targetTf];
     }
     if (!cArr || cArr.length < 50 || typeof SMC === 'undefined') return { macroZones, recentCandles: recentIntraday };
-    const st = SMC.analyzeStructure(cArr);
+    const st = SMC.analyzeStructure(cArr, targetTf);
     const lvls = {
       structure: st,
       obs: SMC.detectOrderBlocks(cArr, st),
