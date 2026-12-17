@@ -1054,10 +1054,15 @@
         ? { ...signal, refined, hasRefinedEntry: true }
         : { ...signal, hasRefinedEntry: false };
 
-      // Cross-strategy Priority 3 synergy: if ORB 5m confirmed breakout agrees with SMC direction
+      // Cross-strategy Priority 3 synergy: if ORB 5m confirmed breakout agrees with SMC direction (only while live price has not reverted across the ORB)
       if (orbResult && orbResult.activeSession) {
-        const alignedOrbBrk = orbResult.activeSession.breakouts5m.find(
-          b => !b.invalidated && b.direction === enriched.type
+        const os = orbResult.activeSession;
+        const curClose = candles && candles.length > 0 ? candles[candles.length - 1].close : null;
+        const alignedOrbBrk = os.breakouts5m.find(
+          b => !b.invalidated && b.direction === enriched.type && (
+            curClose === null ||
+            (b.direction === 'long' ? curClose >= os.orbMid : curClose <= os.orbMid)
+          )
         );
         if (alignedOrbBrk) {
           const postStats = alignedOrbBrk.postBreakoutStats;
@@ -1482,14 +1487,22 @@
             if (!brkSnap) continue;
             const isLong = brk.direction === 'long';
             const p1Badge = brk.p1 ? brk.p1.shortBadge : '';
+            const revTag = brk.isReversalAfterFakeout ? '🔄 ' : '';
+            let brkText = `${revTag}⚡ ORB 5m ${isLong ? '↑' : '↓'} ${p1Badge}`;
+            let brkColor = isLong ? '#00e5ff' : '#ff4081';
+            if (brk.invalidated) {
+              brkText = `✖ ORB 5m Fake`;
+              brkColor = '#ffd740';
+            } else if (brk.fulfilled) {
+              brkText = `✅ ${revTag}ORB 5m ${isLong ? '↑' : '↓'} Cumplido`;
+              brkColor = isLong ? '#00e676' : '#ff4081';
+            }
             orbMarkers.push({
               time: brkSnap,
               position: isLong ? 'belowBar' : 'aboveBar',
-              color: brk.invalidated ? '#ffd740' : (isLong ? '#00e5ff' : '#ff4081'),
+              color: brkColor,
               shape: 'circle',
-              text: brk.invalidated
-                ? `✖ ORB 5m Fake`
-                : `⚡ ORB 5m ${isLong ? '↑' : '↓'} ${p1Badge}`
+              text: brkText
             });
           }
 
@@ -1498,14 +1511,26 @@
             if (!entSnap) continue;
             const isLong = ent.direction === 'long';
             const p1Badge = ent.p1 ? ent.p1.shortBadge : '';
+            const revTag = ent.isReversalAfterFakeout ? '🔄 ' : '';
+            let entText = `🎯 ${revTag}ORB 1m ${isLong ? 'LONG' : 'SHORT'} [${p1Badge}]`;
+            let entColor = isLong ? '#18ffff' : '#ff80ab';
+            let entShape = isLong ? 'arrowUp' : 'arrowDown';
+            if (ent.invalidated) {
+              entText = `✖ ORB 1m Fake`;
+              entColor = '#ffd740';
+              entShape = 'circle';
+            } else if (ent.resolvedReason === 'hit_tp') {
+              entText = `✅ ${revTag}ORB 1m ${isLong ? 'LONG' : 'SHORT'} (TP)`;
+              entColor = '#00e676';
+            } else if (ent.impulseFulfilled) {
+              entText = `✅ ${revTag}ORB 1m ${isLong ? 'LONG' : 'SHORT'} [${p1Badge}]`;
+            }
             orbMarkers.push({
               time: entSnap,
               position: isLong ? 'belowBar' : 'aboveBar',
-              color: ent.invalidated ? '#ffd740' : (isLong ? '#18ffff' : '#ff80ab'),
-              shape: ent.invalidated ? 'circle' : (isLong ? 'arrowUp' : 'arrowDown'),
-              text: ent.invalidated
-                ? `✖ ORB 1m Fake`
-                : `🎯 ORB 1m ${isLong ? 'LONG' : 'SHORT'} [${p1Badge}]`
+              color: entColor,
+              shape: entShape,
+              text: entText
             });
           }
         }
@@ -1598,12 +1623,17 @@
 
     // Step 2 status (5m)
     let step2Html = `<span class="orb-step-status" style="color:#8b949e;">⏳ Dentro del rango</span>`;
-    if (activeBrk && !activeBrk.invalidated) {
+    if (sess.choppyLocked) {
+      step2Html = `<span class="orb-step-status" style="color:#ff5252;">🔒 Rango lateral (2 Fakeouts · Cerrado hoy)</span>`;
+    } else if (activeBrk && !activeBrk.invalidated) {
       const dirTxt = activeBrk.direction === 'long' ? '↑ Sobre ORB H' : '↓ Bajo ORB L';
-      const col = activeBrk.direction === 'long' ? '#00e5ff' : '#ff4081';
-      step2Html = `<span class="orb-step-status" style="color:${col};">✓ ${dirTxt} (${fp(activeBrk.closePrice)})</span>`;
+      const revPrefix = activeBrk.isReversalAfterFakeout ? '🔄 Reversión ' : '';
+      const col = activeBrk.fulfilled ? '#00e676' : (activeBrk.direction === 'long' ? '#00e5ff' : '#ff4081');
+      const doneSuffix = activeBrk.fulfilled ? ' · Ciclo Cumplido' : '';
+      step2Html = `<span class="orb-step-status" style="color:${col};">${activeBrk.fulfilled ? '✅' : '✓'} ${revPrefix}${dirTxt} (${fp(activeBrk.closePrice)})${doneSuffix}</span>`;
     } else if (activeBrk && activeBrk.invalidated) {
-      step2Html = `<span class="orb-step-status" style="color:#ffd740;">✖ Fakeout invalidado</span>`;
+      const oppSide = activeBrk.direction === 'long' ? 'ORB Low ↓' : 'ORB High ↑';
+      step2Html = `<span class="orb-step-status" style="color:#ffd740;">✖ Fakeout (Habilitada reversión en ${oppSide})</span>`;
     } else if (sess.unconfirmedTouches && sess.unconfirmedTouches.length > 0) {
       const lastTouch = sess.unconfirmedTouches[sess.unconfirmedTouches.length - 1];
       step2Html = `<span class="orb-step-status" style="color:#d29922;">⚠ Toque sin cierre (${lastTouch.direction === 'long' ? 'ORB H' : 'ORB L'})</span>`;
@@ -1611,14 +1641,22 @@
 
     // Step 3 status (1m) — strictly sequential: only show active 1m trigger when Step 2 (5m) is currently valid!
     let step3Html = `<span class="orb-step-status" style="color:#8b949e;">⏳ Esperando confirmación 5m</span>`;
-    if (activeBrk && activeBrk.invalidated) {
-      step3Html = `<span class="orb-step-status" style="color:#6e7681;opacity:0.8;">⏸ Pausado (Esperando nueva ruptura 5m)</span>`;
+    if (sess.choppyLocked) {
+      step3Html = `<span class="orb-step-status" style="color:#6e7681;opacity:0.85;">🔒 ORB bloqueado por chop (Usar SMC)</span>`;
+    } else if (activeBrk && activeBrk.invalidated) {
+      step3Html = `<span class="orb-step-status" style="color:#6e7681;opacity:0.8;">⏸ Esperando ruptura de reversión 5m</span>`;
     } else if (activeBrk && !activeBrk.invalidated) {
       const matchingEnt = [...sess.entries1m].reverse().find(e => e.breakout5mTime === activeBrk.time && e.direction === activeBrk.direction);
       if (matchingEnt) {
         const modeTxt = matchingEnt.triggerMode === 'retest_1m' ? 'Retest' : 'Cont.';
-        const col = matchingEnt.direction === 'long' ? '#00e676' : '#ff7b72';
-        step3Html = `<span class="orb-step-status" style="color:${col};">🎯 ${matchingEnt.direction.toUpperCase()} ${modeTxt} ($${fp(matchingEnt.entry)})</span>`;
+        const col = matchingEnt.resolvedReason === 'hit_tp' || matchingEnt.impulseFulfilled
+          ? '#00e676'
+          : (matchingEnt.direction === 'long' ? '#00e676' : '#ff7b72');
+        const stateIcon = matchingEnt.resolvedReason === 'hit_tp' || matchingEnt.impulseFulfilled ? '✅' : '🎯';
+        const doneNote = sess.cycleCompleted ? ' · 1er Impulso Pagado' : '';
+        step3Html = `<span class="orb-step-status" style="color:${col};">${stateIcon} ${matchingEnt.direction.toUpperCase()} ${modeTxt} ($${fp(matchingEnt.entry)})${doneNote}</span>`;
+      } else if (sess.cycleCompleted) {
+        step3Html = `<span class="orb-step-status" style="color:#00e676;">✅ Impulso ORB cumplido (Sin 2das entradas)</span>`;
       } else {
         step3Html = `<span class="orb-step-status" style="color:#58a6ff;">🔎 Buscando gatillo 1m...</span>`;
       }

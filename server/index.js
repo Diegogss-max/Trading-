@@ -279,7 +279,14 @@ function performAnalysis(timeframe) {
 
   // Cross-enrich SMC signals with Priority 3 ORB synergy + Post-ORB Candle Size metrics when aligned on active day
   if (orb && orb.activeSession) {
-    const activeBrk = orb.activeSession.breakouts5m.find(b => !b.invalidated);
+    const os = orb.activeSession;
+    const curClose = candles && candles.length > 0 ? candles[candles.length - 1].close : null;
+    const activeBrk = os.breakouts5m.find(
+      b => !b.invalidated && (
+        curClose === null ||
+        (b.direction === 'long' ? curClose >= os.orbMid : curClose <= os.orbMid)
+      )
+    );
     if (activeBrk) {
       const postStats = activeBrk.postBreakoutStats;
       for (const sig of smcSignals) {

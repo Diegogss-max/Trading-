@@ -555,6 +555,10 @@ const ORB = (function () {
         clLabel: meta.clLabel,
         tzName: meta.ny.tzName || 'ET',
         status: c.closed === false ? 'forming_range' : 'awaiting_breakout_5m',
+        cycleCompleted: false,
+        cycleCompletedDirection: null,
+        cycleCompletedTime: null,
+        choppyLocked: false,
         unconfirmedTouches: [],
         breakouts5m: [],
         entries1m: []
@@ -569,13 +573,19 @@ const ORB = (function () {
   }
 
   /**
-   * Step 2: Detect 5m Confirmed Breakouts (filtering out simple wicks/touches)
+   * Step 2: Detect 5m Confirmed Breakouts with Institutional Single-Cycle ("One Good Move") Lifecycle:
+   *  - Once a breakout achieves real expansion (>= 1.0x ORB range beyond boundary), it is FULFILLED (`fulfilled = true`).
+   *    Subsequent mean-reversion back into the ORB never retroactively overwrites it as a Fakeout, and the ORB cycle
+   *    is locked for the rest of the session (`session.cycleCompleted = true`) so late opposite-side crossings are NOT traded as ORB.
+   *  - If the 1st breakout fails BEFORE expanding (true Fakeout / Judas Swing), the range remains active for ONE opposite-side
+   *    Reversal Breakout (`isReversalAfterFakeout = true`). If both sides fail without expanding, the day locks as choppy.
    */
   function detectBreakouts5m(session, candles5m) {
     if (!session.isRangeClosed || !Array.isArray(candles5m) || candles5m.length < 10) return;
 
     const closed5m = getClosedCandles(candles5m);
     let activeDirection = null;
+    const minFulfillDist = Math.max(session.orbSize * 1.0, session.openPrice * 0.0022);
 
     for (let i = 1; i < closed5m.length; i++) {
       const c = closed5m[i];
@@ -589,19 +599,38 @@ const ORB = (function () {
       const upperWick = c.high - Math.max(c.open, c.close);
       const lowerWick = Math.min(c.open, c.close) - c.low;
       const minBuffer = Math.max(session.orbSize * 0.04, avgRange5m * 0.08);
-      // Strict fakeout threshold: if 5m closes >15% back inside the ORB range, the breakout failed (fakeout)
+      // Strict fakeout threshold: if 5m closes >15% back inside the ORB range BEFORE fulfilling expansion, it failed (fakeout)
       const longFakeoutFloor5m = session.orbHigh - session.orbSize * 0.15;
       const shortFakeoutCeil5m = session.orbLow + session.orbSize * 0.15;
 
-      if (activeDirection === 'long' && c.close < longFakeoutFloor5m) {
-        activeDirection = null;
-      } else if (activeDirection === 'short' && c.close > shortFakeoutCeil5m) {
-        activeDirection = null;
-      }
-
-      // Invalidate any prior active 5m breakout (EVEN IF 1m already triggered!) when price re-enters the ORB range
+      // 1. Update excursion & check fulfillment / fakeout on existing 5m breakouts
       for (const brk of session.breakouts5m) {
-        if (!brk.invalidated && c.time > brk.time) {
+        if (c.time < brk.time) continue;
+
+        if (!brk.invalidated) {
+          if (brk.direction === 'long') {
+            brk.maxExcursionPrice = Math.max(brk.maxExcursionPrice || brk.high, c.high);
+            if (!brk.fulfilled && (brk.maxExcursionPrice - session.orbHigh) >= minFulfillDist) {
+              brk.fulfilled = true;
+              brk.fulfilledTime = brk.fulfilledTime || c.time;
+              session.cycleCompleted = true;
+              session.cycleCompletedDirection = 'long';
+              session.cycleCompletedTime = session.cycleCompletedTime || c.time;
+            }
+          } else {
+            brk.maxExcursionPrice = Math.min(brk.maxExcursionPrice || brk.low, c.low);
+            if (!brk.fulfilled && (session.orbLow - brk.maxExcursionPrice) >= minFulfillDist) {
+              brk.fulfilled = true;
+              brk.fulfilledTime = brk.fulfilledTime || c.time;
+              session.cycleCompleted = true;
+              session.cycleCompletedDirection = 'short';
+              session.cycleCompletedTime = session.cycleCompletedTime || c.time;
+            }
+          }
+        }
+
+        // Only mark Fakeout if price re-enters the ORB BEFORE the breakout fulfilled its impulse!
+        if (!brk.invalidated && !brk.fulfilled && c.time > brk.time) {
           if (brk.direction === 'long' && c.close < longFakeoutFloor5m) {
             brk.invalidated = true;
             brk.invalidatedTime = c.time;
@@ -614,8 +643,27 @@ const ORB = (function () {
         }
       }
 
-      // Bullish 5m Breakout above ORB High
-      if (activeDirection !== 'long' && !session.breakouts5m.some(b => b.direction === 'long' && !b.invalidated)) {
+      // If both sides already fake-broke without expanding, lock session as choppy day (max 2 attempts: initial + 1 reversal)
+      const failedLong = session.breakouts5m.some(b => b.direction === 'long' && b.invalidated);
+      const failedShort = session.breakouts5m.some(b => b.direction === 'short' && b.invalidated);
+      if (failedLong && failedShort && !session.cycleCompleted) {
+        session.choppyLocked = true;
+        break;
+      }
+
+      // Once the daily ORB impulse has already paid out ("One Good Move"), do NOT open new opposite-side ORB breakouts
+      if (session.cycleCompleted) {
+        continue;
+      }
+
+      if (activeDirection === 'long' && c.close < longFakeoutFloor5m) {
+        activeDirection = null;
+      } else if (activeDirection === 'short' && c.close > shortFakeoutCeil5m) {
+        activeDirection = null;
+      }
+
+      // Bullish 5m Breakout above ORB High (only if Long hasn't already attempted and failed today)
+      if (activeDirection !== 'long' && !session.breakouts5m.some(b => b.direction === 'long')) {
         const impulseBreak =
           c.close > session.orbHigh + minBuffer &&
           c.close > c.open &&
@@ -631,7 +679,8 @@ const ORB = (function () {
 
         if (impulseBreak || twoBarHold) {
           activeDirection = 'long';
-          session.breakouts5m.push({
+          const priorOppositeFake = session.breakouts5m.some(b => b.direction === 'short' && b.invalidated && !b.fulfilled);
+          const brkObj = {
             direction: 'long',
             time: c.time,
             confirmCloseTime: c.time + 5 * 60,
@@ -639,9 +688,19 @@ const ORB = (function () {
             openPrice: c.open,
             high: c.high,
             low: c.low,
+            maxExcursionPrice: c.high,
             confirmType: impulseBreak ? 'impulse_close_5m' : 'two_bar_hold_5m',
+            isReversalAfterFakeout: priorOppositeFake,
+            fulfilled: (c.high - session.orbHigh) >= minFulfillDist,
+            fulfilledTime: (c.high - session.orbHigh) >= minFulfillDist ? c.time : null,
             invalidated: false
-          });
+          };
+          if (brkObj.fulfilled) {
+            session.cycleCompleted = true;
+            session.cycleCompletedDirection = 'long';
+            session.cycleCompletedTime = c.time;
+          }
+          session.breakouts5m.push(brkObj);
           continue;
         } else if (c.high > session.orbHigh && c.close <= session.orbHigh + minBuffer) {
           session.unconfirmedTouches.push({
@@ -653,8 +712,8 @@ const ORB = (function () {
         }
       }
 
-      // Bearish 5m Breakout below ORB Low
-      if (activeDirection !== 'short' && !session.breakouts5m.some(b => b.direction === 'short' && !b.invalidated)) {
+      // Bearish 5m Breakout below ORB Low (only if Short hasn't already attempted and failed today)
+      if (activeDirection !== 'short' && !session.breakouts5m.some(b => b.direction === 'short')) {
         const impulseBreak =
           c.close < session.orbLow - minBuffer &&
           c.close < c.open &&
@@ -670,7 +729,8 @@ const ORB = (function () {
 
         if (impulseBreak || twoBarHold) {
           activeDirection = 'short';
-          session.breakouts5m.push({
+          const priorOppositeFake = session.breakouts5m.some(b => b.direction === 'long' && b.invalidated && !b.fulfilled);
+          const brkObj = {
             direction: 'short',
             time: c.time,
             confirmCloseTime: c.time + 5 * 60,
@@ -678,9 +738,19 @@ const ORB = (function () {
             openPrice: c.open,
             high: c.high,
             low: c.low,
+            maxExcursionPrice: c.low,
             confirmType: impulseBreak ? 'impulse_close_5m' : 'two_bar_hold_5m',
+            isReversalAfterFakeout: priorOppositeFake,
+            fulfilled: (session.orbLow - c.low) >= minFulfillDist,
+            fulfilledTime: (session.orbLow - c.low) >= minFulfillDist ? c.time : null,
             invalidated: false
-          });
+          };
+          if (brkObj.fulfilled) {
+            session.cycleCompleted = true;
+            session.cycleCompletedDirection = 'short';
+            session.cycleCompletedTime = c.time;
+          }
+          session.breakouts5m.push(brkObj);
           continue;
         } else if (c.low < session.orbLow && c.close >= session.orbLow - minBuffer) {
           session.unconfirmedTouches.push({
@@ -691,11 +761,13 @@ const ORB = (function () {
           });
         }
       }
-
-      // (5m fakeout invalidation already evaluated at top of loop before new breakout checks)
     }
 
-    if (session.breakouts5m.some(b => !b.invalidated)) {
+    if (session.cycleCompleted) {
+      session.status = 'cycle_completed';
+    } else if (session.choppyLocked) {
+      session.status = 'choppy_locked';
+    } else if (session.breakouts5m.some(b => !b.invalidated)) {
       session.status = 'breakout_confirmed_5m';
     } else if (session.unconfirmedTouches.length > 0) {
       session.status = 'wick_touch_unconfirmed';
@@ -744,22 +816,45 @@ const ORB = (function () {
         const c = closed1m[i];
         if (c.time < brk.confirmCloseTime) continue;
 
-        // If an entry already triggered on this breakout, keep monitoring subsequent 1m bars for fakeout / SL / TP resolution!
+        // If an entry already triggered on this breakout, keep monitoring subsequent 1m bars for fakeout / SL / TP / impulse fulfillment!
         if (triggeredEntryObj) {
+          const riskDist = Math.max(Math.abs(triggeredEntryObj.entry - triggeredEntryObj.sl), 1e-6);
+          const minImpulse1m = Math.max(session.orbSize * 0.85, riskDist * 1.15);
           if (brk.direction === 'long') {
-            if (c.low <= triggeredEntryObj.sl) {
-              triggeredEntryObj.resolved = true;
-              triggeredEntryObj.resolvedReason = 'hit_sl';
-              brk.invalidated = true;
-              brk.invalidatedTime = c.time;
-              break;
+            triggeredEntryObj.maxFavorablePrice = Math.max(triggeredEntryObj.maxFavorablePrice || triggeredEntryObj.entry, c.high);
+            if (
+              !triggeredEntryObj.impulseFulfilled &&
+              ((triggeredEntryObj.maxFavorablePrice - session.orbHigh) >= session.orbSize * 1.0 ||
+               (triggeredEntryObj.maxFavorablePrice - triggeredEntryObj.entry) >= minImpulse1m)
+            ) {
+              triggeredEntryObj.impulseFulfilled = true;
+              brk.fulfilled = true;
+              brk.fulfilledTime = brk.fulfilledTime || c.time;
+              session.cycleCompleted = true;
+              session.cycleCompletedDirection = 'long';
+              session.cycleCompletedTime = session.cycleCompletedTime || c.time;
             }
             if (c.high >= triggeredEntryObj.tp) {
               triggeredEntryObj.resolved = true;
               triggeredEntryObj.resolvedReason = 'hit_tp';
+              triggeredEntryObj.impulseFulfilled = true;
+              brk.fulfilled = true;
+              brk.fulfilledTime = brk.fulfilledTime || c.time;
+              session.cycleCompleted = true;
+              session.cycleCompletedDirection = 'long';
+              session.cycleCompletedTime = session.cycleCompletedTime || c.time;
               break;
             }
-            if (c.close < longCloseFakeout1m || c.low < longWickFakeout1m) {
+            if (c.low <= triggeredEntryObj.sl) {
+              triggeredEntryObj.resolved = true;
+              triggeredEntryObj.resolvedReason = triggeredEntryObj.impulseFulfilled ? 'reversed_after_impulse' : 'hit_sl';
+              if (!triggeredEntryObj.impulseFulfilled && !brk.fulfilled) {
+                brk.invalidated = true;
+                brk.invalidatedTime = c.time;
+              }
+              break;
+            }
+            if (!triggeredEntryObj.impulseFulfilled && !brk.fulfilled && (c.close < longCloseFakeout1m || c.low < longWickFakeout1m)) {
               triggeredEntryObj.invalidated = true;
               triggeredEntryObj.invalidatedReason = 'fakeout_reentered_range';
               brk.invalidated = true;
@@ -767,19 +862,40 @@ const ORB = (function () {
               break;
             }
           } else {
-            if (c.high >= triggeredEntryObj.sl) {
-              triggeredEntryObj.resolved = true;
-              triggeredEntryObj.resolvedReason = 'hit_sl';
-              brk.invalidated = true;
-              brk.invalidatedTime = c.time;
-              break;
+            triggeredEntryObj.maxFavorablePrice = Math.min(triggeredEntryObj.maxFavorablePrice || triggeredEntryObj.entry, c.low);
+            if (
+              !triggeredEntryObj.impulseFulfilled &&
+              ((session.orbLow - triggeredEntryObj.maxFavorablePrice) >= session.orbSize * 1.0 ||
+               (triggeredEntryObj.entry - triggeredEntryObj.maxFavorablePrice) >= minImpulse1m)
+            ) {
+              triggeredEntryObj.impulseFulfilled = true;
+              brk.fulfilled = true;
+              brk.fulfilledTime = brk.fulfilledTime || c.time;
+              session.cycleCompleted = true;
+              session.cycleCompletedDirection = 'short';
+              session.cycleCompletedTime = session.cycleCompletedTime || c.time;
             }
             if (c.low <= triggeredEntryObj.tp) {
               triggeredEntryObj.resolved = true;
               triggeredEntryObj.resolvedReason = 'hit_tp';
+              triggeredEntryObj.impulseFulfilled = true;
+              brk.fulfilled = true;
+              brk.fulfilledTime = brk.fulfilledTime || c.time;
+              session.cycleCompleted = true;
+              session.cycleCompletedDirection = 'short';
+              session.cycleCompletedTime = session.cycleCompletedTime || c.time;
               break;
             }
-            if (c.close > shortCloseFakeout1m || c.high > shortWickFakeout1m) {
+            if (c.high >= triggeredEntryObj.sl) {
+              triggeredEntryObj.resolved = true;
+              triggeredEntryObj.resolvedReason = triggeredEntryObj.impulseFulfilled ? 'reversed_after_impulse' : 'hit_sl';
+              if (!triggeredEntryObj.impulseFulfilled && !brk.fulfilled) {
+                brk.invalidated = true;
+                brk.invalidatedTime = c.time;
+              }
+              break;
+            }
+            if (!triggeredEntryObj.impulseFulfilled && !brk.fulfilled && (c.close > shortCloseFakeout1m || c.high > shortWickFakeout1m)) {
               triggeredEntryObj.invalidated = true;
               triggeredEntryObj.invalidatedReason = 'fakeout_reentered_range';
               brk.invalidated = true;
@@ -862,15 +978,18 @@ const ORB = (function () {
                 rr: Number(rr.toFixed(2)),
                 triggerMode,
                 breakout5mTime: brk.time,
+                isReversalAfterFakeout: !!brk.isReversalAfterFakeout,
                 orbHigh: session.orbHigh,
                 orbLow: session.orbLow,
                 dayKey: session.dayKey,
                 invalidated: false,
                 resolved: false,
+                impulseFulfilled: !!brk.fulfilled,
+                maxFavorablePrice: c.high,
                 p1
               };
               session.entries1m.push(triggeredEntryObj);
-              session.status = 'entry_triggered_1m';
+              session.status = session.cycleCompleted ? 'cycle_completed' : 'entry_triggered_1m';
             }
           }
         } else {
@@ -937,22 +1056,29 @@ const ORB = (function () {
                 rr: Number(rr.toFixed(2)),
                 triggerMode,
                 breakout5mTime: brk.time,
+                isReversalAfterFakeout: !!brk.isReversalAfterFakeout,
                 orbHigh: session.orbHigh,
                 orbLow: session.orbLow,
                 dayKey: session.dayKey,
                 invalidated: false,
                 resolved: false,
+                impulseFulfilled: !!brk.fulfilled,
+                maxFavorablePrice: c.low,
                 p1
               };
               session.entries1m.push(triggeredEntryObj);
-              session.status = 'entry_triggered_1m';
+              session.status = session.cycleCompleted ? 'cycle_completed' : 'entry_triggered_1m';
             }
           }
         }
       }
     }
 
-    if (session.breakouts5m.every(b => b.invalidated) && session.breakouts5m.length > 0) {
+    if (session.cycleCompleted) {
+      session.status = 'cycle_completed';
+    } else if (session.choppyLocked) {
+      session.status = 'choppy_locked';
+    } else if (session.breakouts5m.every(b => b.invalidated) && session.breakouts5m.length > 0) {
       session.status = 'awaiting_breakout_5m';
     }
   }
@@ -965,9 +1091,10 @@ const ORB = (function () {
     const macro = macroContext || {};
     const isRetest = entry.triggerMode === 'retest_1m';
     const baseP2Score = isRetest ? 4 : 3;
-    const baseP2Label = isRetest
+    const revPrefix = entry.isReversalAfterFakeout ? 'Reversión tras Fakeout (Judas Swing) · ' : '';
+    const baseP2Label = revPrefix + (isRetest
       ? 'ORB 15m + Ruptura 5m + Retest 1m confirmado'
-      : 'ORB 15m + Ruptura 5m + Continuación 1m';
+      : 'ORB 15m + Ruptura 5m + Continuación 1m');
 
     const postStats = entry.postBreakoutStats || null;
     const p2Delta = postStats ? postStats.p2Delta : 0;
@@ -987,10 +1114,14 @@ const ORB = (function () {
     const smcSynergy = evaluateSMCSynergy(entry.direction, entry.entry, smcContext);
 
     const p3Items = [...smcSynergy.items, ...secPatterns.labels];
+    if (entry.isReversalAfterFakeout) {
+      p3Items.unshift('ORB Liquidez: Trampa previa al lado opuesto (Failed Breakout Reversal)');
+    }
     if (postStats && postStats.regime === 'healthy_pullback') {
       p3Items.push(`ORB Micro: Impulso ${postStats.impulseDominance}x mayor que velas de retroceso`);
     }
-    const p3Score = Math.min(4, secPatterns.bonusScore + smcSynergy.bonusScore + (postStats ? postStats.p3Bonus : 0));
+    const reversalBonus = entry.isReversalAfterFakeout ? 1 : 0;
+    const p3Score = Math.min(4, secPatterns.bonusScore + smcSynergy.bonusScore + (postStats ? postStats.p3Bonus : 0) + reversalBonus);
 
     // Priority composite rank: P1 (100/50/0) + P2*10 (10-40) + P3 (0-4)
     const rankScore = p1.weight + p2Score * 10 + p3Score;
@@ -1122,7 +1253,14 @@ const ORB = (function () {
         ent.p1 = evaluatePriority1Context(ent.direction, dirCtx);
         const parentBrk = session.breakouts5m.find(b => b.time === ent.breakout5mTime) || session.breakouts5m[session.breakouts5m.length - 1];
         if (parentBrk) {
-          if (parentBrk.invalidated) ent.invalidated = true;
+          if (parentBrk.fulfilled || ent.impulseFulfilled) {
+            ent.impulseFulfilled = true;
+            parentBrk.fulfilled = true;
+            parentBrk.invalidated = false;
+            ent.invalidated = false;
+          } else if (parentBrk.invalidated) {
+            ent.invalidated = true;
+          }
           ent.postBreakoutStats = analyzePostBreakoutCandleMetrics(candles5m || [], parentBrk, session, ent.time + 300, '5m') || parentBrk.postBreakoutStats;
           ent.postBreakoutStats1m = analyzePostBreakoutCandleMetrics(candles1m || [], parentBrk, session, ent.time, '1m');
         }
@@ -1145,22 +1283,22 @@ const ORB = (function () {
           if (ent.time < recentCutoff) continue;
           if (ent.invalidated || ent.resolved) continue;
 
-          // Live tick check: if current forming 1m candle already re-entered the ORB range or crossed SL/TP, invalidate immediately!
+          // Live tick check: if current forming 1m candle already re-entered the ORB range BEFORE impulse fulfillment or crossed SL/TP, block/invalidate!
           if (ent.direction === 'long') {
             if (livePrice <= ent.sl || livePrice >= ent.tp || livePrice < session.orbHigh - session.orbSize * 0.08) {
-              if (livePrice < session.orbHigh - session.orbSize * 0.18) {
+              if (!ent.impulseFulfilled && livePrice < session.orbHigh - session.orbSize * 0.18) {
                 ent.invalidated = true;
                 const pb = session.breakouts5m.find(b => b.time === ent.breakout5mTime);
-                if (pb) pb.invalidated = true;
+                if (pb && !pb.fulfilled) pb.invalidated = true;
               }
               continue;
             }
           } else {
             if (livePrice >= ent.sl || livePrice <= ent.tp || livePrice > session.orbLow + session.orbSize * 0.08) {
-              if (livePrice > session.orbLow + session.orbSize * 0.18) {
+              if (!ent.impulseFulfilled && livePrice > session.orbLow + session.orbSize * 0.18) {
                 ent.invalidated = true;
                 const pb = session.breakouts5m.find(b => b.time === ent.breakout5mTime);
-                if (pb) pb.invalidated = true;
+                if (pb && !pb.fulfilled) pb.invalidated = true;
               }
               continue;
             }
