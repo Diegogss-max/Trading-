@@ -4404,21 +4404,21 @@
     return (ev.triggerBreakdown || []).map(tr => {
       const barColor = tr.trades < 2 ? '#484f58' : tr.winRate >= 55 ? '#00e676' : tr.winRate >= 45 ? '#ffd700' : '#ff7b72';
       const badgeTxt = tr.trades < 2
-        ? (tr.trades === 1 ? `${tr.winRate}% (1/1)` : '0 casos')
-        : `${tr.winRate}% (${tr.wins}/${tr.trades})`;
+        ? (tr.trades === 1 ? `${tr.winRate}% acierto (1/1)` : 'Sin muestra (0)')
+        : `${tr.winRate}% acierto (${tr.wins}/${tr.trades})`;
       const tagCol = tr.color || '#58a6ff';
 
       let liveAheadPill = '';
       if (tr.liveLevel) {
         const tfOrigin = tr.liveLevel.sourceTf ? ` · Macro ${tr.liveLevel.sourceTf.toUpperCase()}` : '';
         if (tr.liveLevel.side === 'inside') {
-          liveAheadPill = `<span class="lab-trigger-live-pill inside">⚡ ACTIVO AHORA${tfOrigin}</span>`;
+          liveAheadPill = `<span class="lab-trigger-live-pill inside" title="El precio actual está tocando este nivel ahora mismo">⚡ EN ZONA AHORA${tfOrigin}</span>`;
         } else if (tr.isPrimaryAhead) {
-          liveAheadPill = `<span class="lab-trigger-live-pill primary">${tr.liveLevel.side === 'above' ? '↑' : '↓'} MÁS CERCANO (${tr.liveLevel.distPct}%${tfOrigin})</span>`;
+          liveAheadPill = `<span class="lab-trigger-live-pill primary" title="Distancia desde el precio actual hasta este nivel">${tr.liveLevel.side === 'above' ? '↑' : '↓'} MÁS CERCANO · a ${tr.liveLevel.distPct}%${tfOrigin}</span>`;
         } else if (tr.isImmediateAhead) {
-          liveAheadPill = `<span class="lab-trigger-live-pill ahead">${tr.liveLevel.side === 'above' ? '↑ Arriba' : '↓ Abajo'} (${tr.liveLevel.distPct}%${tfOrigin})</span>`;
+          liveAheadPill = `<span class="lab-trigger-live-pill ahead" title="Distancia desde el precio actual hasta este nivel">${tr.liveLevel.side === 'above' ? '↑ Arriba' : '↓ Abajo'} · a ${tr.liveLevel.distPct}%${tfOrigin}</span>`;
         } else {
-          liveAheadPill = `<span class="lab-trigger-live-pill subtle">${tr.liveLevel.side === 'above' ? '↑' : '↓'} ${tr.liveLevel.distPct}%${tfOrigin}</span>`;
+          liveAheadPill = `<span class="lab-trigger-live-pill subtle" title="Distancia desde el precio actual hasta este nivel">${tr.liveLevel.side === 'above' ? '↑' : '↓'} a ${tr.liveLevel.distPct}%${tfOrigin}</span>`;
         }
       } else {
         liveAheadPill = `<span class="lab-trigger-live-pill subtle" style="opacity:0.55;">Mitigado en vivo</span>`;
@@ -4431,7 +4431,7 @@
               <span class="chart-tag-pill" style="--tag-col:${tagCol};">${tr.tag || tr.label}</span>
               ${liveAheadPill}
             </div>
-            <b style="color:${barColor};">${badgeTxt}</b>
+            <b style="color:${barColor};font-size:10.5px;" title="Tasa de acierto histórica cuando el precio tocó este gatillo y dio entrada en las últimas 1.000 velas">${badgeTxt}</b>
           </div>
           <div class="lab-stat-bar-track">
             <div class="lab-stat-bar-fill" style="width:${Math.max(5, Math.min(100, tr.winRate))}%;background:${barColor};"></div>
@@ -4568,16 +4568,7 @@
       ` : '';
 
       sidebarContainer.innerHTML = `
-        <!-- Live Real-Time Ahead Levels Radar -->
-        <div id="labLiveRadarMount">${aheadRadarHtml}</div>
-
-        <!-- Which SMC Chart Label Trigger is ACTUALLY working right now (Live-sorted by level ahead!) -->
-        <div class="lab-playbook-card">
-          <div class="lab-card-subtitle">🎯 ¿Qué gatillo está funcionando más en ${report.timeframe}? <span style="font-size:9.5px;font-weight:500;color:var(--text-muted);">(En vivo según nivel por delante)</span></div>
-          <div id="labLiveTriggersMount">${triggersHtml}</div>
-        </div>
-
-        <!-- Verdict Card for RIGHT NOW -->
+        <!-- 1. TOP PRIORITY: Verdict Card for RIGHT NOW -->
         <div class="lab-verdict-card ${postureClass}">
           <div class="lab-verdict-kicker">
             <span>ESTADO ACTUAL EN ${report.timeframe.toUpperCase()}</span>
@@ -4595,7 +4586,23 @@
           </ul>
         </div>
 
-        <!-- Verifiable Past Setups on Chart -->
+        <!-- 2. Live Real-Time Ahead Levels Radar -->
+        <div id="labLiveRadarMount">${aheadRadarHtml}</div>
+
+        <!-- 3. Historical Win Rate by Trigger (Live-sorted by closest active level ahead) -->
+        <div class="lab-playbook-card">
+          <div class="lab-card-subtitle" style="margin-bottom:4px;">🎯 Acierto Histórico al Operar cada Gatillo (${report.timeframe})</div>
+          <div style="font-size:10px;color:var(--text-muted);margin-bottom:8px;line-height:1.35;">
+            Ordenados por cuál tienes más cerca ahora. A la derecha ves <b>cuántas veces ganó el trade</b> cuando el precio reaccionó en ese tipo de nivel (últimas 1.000 velas).
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:9px;font-weight:700;letter-spacing:0.04em;color:var(--text-muted);text-transform:uppercase;padding:0 2px 5px;border-bottom:1px solid rgba(255,255,255,0.06);margin-bottom:6px;">
+            <span>Nivel · Distancia en Precio</span>
+            <span>Win Rate Histórico (G/Total)</span>
+          </div>
+          <div id="labLiveTriggersMount">${triggersHtml}</div>
+        </div>
+
+        <!-- 4. Verifiable Past Setups on Chart -->
         ${recentCasesMini ? `
           <div class="lab-playbook-card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;">
