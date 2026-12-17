@@ -1100,6 +1100,118 @@
     };
   }
 
+  function getHorizonConfigForTf(timeframe) {
+    switch (timeframe) {
+      case '1m': return { bars: 30, label: '30m' };
+      case '5m': return { bars: 18, label: '1.5h' };
+      case '1h': return { bars: 12, label: '12h' };
+      case '4h': return { bars: 12, label: '48h' };
+      case '1d': return { bars: 7, label: '7d' };
+      case '15m':
+      default:   return { bars: 16, label: '4h' };
+    }
+  }
+
+  /**
+   * Builds an empirical forward-excursion distribution (upMovesPct / downMovesPct) from the last 1,000 candles
+   * conditioned on bars matching the current market regime (Trend + P/D Zone + Volume Bias), with graceful fallback
+   * to broader same-trend bars if exact matches are scarce, so reach probabilities are 100% data-driven.
+   */
+  function buildEmpiricalExcursionModel(closed, cache, nowState, timeframe) {
+    const hCfg = getHorizonConfigForTf(timeframe);
+    const horizon = hCfg.bars;
+    const exactUp = [];
+    const exactDn = [];
+    const trendUp = [];
+    const trendDn = [];
+    const allUp = [];
+    const allDn = [];
+
+    if (closed && cache && cache.states && closed.length > horizon + 20) {
+      const start = Math.max(20, cache.startIdx || 20);
+      for (let i = start; i < closed.length - horizon; i++) {
+        const st = cache.states[i];
+        if (!st) continue;
+        const entryP = closed[i].close;
+        if (!entryP || entryP <= 0) continue;
+
+        let maxUp = 0;
+        let maxDn = 0;
+        for (let f = 1; f <= horizon; f++) {
+          const upPct = ((closed[i + f].high - entryP) / entryP) * 100;
+          const dnPct = ((entryP - closed[i + f].low) / entryP) * 100;
+          if (upPct > maxUp) maxUp = upPct;
+          if (dnPct > maxDn) maxDn = dnPct;
+        }
+
+        allUp.push(maxUp);
+        allDn.push(maxDn);
+
+        if (nowState && st.swingTrend === nowState.swingTrend) {
+          trendUp.push(maxUp);
+          trendDn.push(maxDn);
+          if (st.pdPosition === nowState.pdPosition && st.volBias === nowState.volBias) {
+            exactUp.push(maxUp);
+            exactDn.push(maxDn);
+          }
+        }
+      }
+    }
+
+    // Prefer exact regime sample if >= 24 observations; otherwise blend/fallback to same-trend or full sample
+    const useExact = exactUp.length >= 24;
+    const useTrend = !useExact && trendUp.length >= 24;
+    const upSamples = useExact ? exactUp : (useTrend ? trendUp : allUp);
+    const dnSamples = useExact ? exactDn : (useTrend ? trendDn : allDn);
+
+    return {
+      timeframe: timeframe || '15m',
+      horizonBars: horizon,
+      horizonLabel: hCfg.label,
+      sampleSize: upSamples.length,
+      scope: useExact ? 'exact_regime' : (useTrend ? 'same_trend' : 'general'),
+      upSamples,
+      dnSamples
+    };
+  }
+
+  function estimateReachProbability(item, excursionModel) {
+    if (!item) return null;
+    if (item.side === 'inside' || item.distPct <= 0.02) return 100;
+    if (!excursionModel || !Array.isArray(excursionModel.upSamples) || excursionModel.upSamples.length === 0) {
+      return null;
+    }
+
+    const samples = item.side === 'above' ? excursionModel.upSamples : excursionModel.dnSamples;
+    const n = samples.length;
+    if (n === 0) return null;
+
+    let hits = 0;
+    for (let i = 0; i < n; i++) {
+      if (samples[i] >= item.distPct) hits++;
+    }
+
+    // Empirical frequency with Laplace smoothing (hits + 0.5) / (n + 1), bounded to [3%, 96%] outside active zone
+    const rawPct = Math.round(((hits + 0.5) / (n + 1)) * 100);
+    return Math.max(3, Math.min(96, rawPct));
+  }
+
+  function attachReachProbabilities(radar, excursionModel) {
+    if (!radar || !excursionModel) return radar;
+    const enrich = (item) => {
+      if (!item) return;
+      item.reachProbPct = estimateReachProbability(item, excursionModel);
+      item.reachHorizonLabel = excursionModel.horizonLabel;
+      item.reachSampleSize = excursionModel.sampleSize;
+    };
+    enrich(radar.activeZone);
+    enrich(radar.nearest);
+    enrich(radar.nearestAbove);
+    enrich(radar.nearestBelow);
+    if (Array.isArray(radar.all)) radar.all.forEach(enrich);
+    if (radar.byKey) Object.values(radar.byKey).forEach(enrich);
+    return radar;
+  }
   function buildLiveMarketEvidence(closed, cache, allDiscoveryTrades, timeframe, liveOptions = {}) {
     if (!closed || closed.length < 120 || !cache || !cache.states) return null;
 
@@ -1147,7 +1259,11 @@
     }
 
     const nowSession = classifySessionBucket(lastBar.time);
-    const aheadRadar = evaluateAheadLevels(currentPrice, lvls, closed, cache);
+    const excursionModel = buildEmpiricalExcursionModel(closed, cache, nowState, timeframe);
+    const aheadRadar = attachReachProbabilities(
+      evaluateAheadLevels(currentPrice, lvls, closed, cache),
+      excursionModel
+    );
 
     // 1. Current Market Fingerprint
     const trendTxt = nowState.swingTrend === 'bullish' ? 'Alcista' : nowState.swingTrend === 'bearish' ? 'Bajista' : 'Lateral';
@@ -1402,6 +1518,7 @@
         long: { trades: longStats.totalTrades, winRate: longStats.winRate, avgR: longStats.expectancyR },
         short: { trades: shortStats.totalTrades, winRate: shortStats.winRate, avgR: shortStats.expectancyR }
       },
+      excursionModel,
       aheadRadar,
       triggerBreakdown,
       sessionBreakdown
@@ -1785,6 +1902,8 @@
     computeMetrics,
     analyzeAndLearn,
     evaluateAheadLevels,
+    estimateReachProbability,
+    attachReachProbabilities,
     buildLiveMarketEvidence,
     runSuite,
     getLearnedProfile,

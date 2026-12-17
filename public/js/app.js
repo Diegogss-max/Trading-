@@ -4006,7 +4006,10 @@
       }
     }
 
-    const radar = BacktestLab.evaluateAheadLevels(price, liveLevels, null, null);
+    const rawRadar = BacktestLab.evaluateAheadLevels(price, liveLevels, null, null);
+    const radar = (BacktestLab.attachReachProbabilities && ev.excursionModel)
+      ? BacktestLab.attachReachProbabilities(rawRadar, ev.excursionModel)
+      : rawRadar;
     ev.aheadRadar = radar;
 
     const nearestKey = radar.nearest ? radar.nearest.key : null;
@@ -4370,6 +4373,25 @@
         : `<span class="lab-dist-pill ${item.side}">${item.side === 'above' ? '↑' : '↓'} a ${item.distPct}% ($${fp(item.dist)})</span>`;
       const wrInfo = getTriggerWR(item.key);
 
+      let reachHtml = '';
+      if (typeof item.reachProbPct === 'number') {
+        const p = item.reachProbPct;
+        const hLbl = item.reachHorizonLabel || '4h';
+        const reachCol = p >= 65 ? '#00e5ff' : p >= 40 ? '#ffd740' : '#8b949e';
+        const reachTxt = item.side === 'inside' ? '100% (Tocando)' : `${p}%`;
+        reachHtml = `
+          <div class="lab-reach-row" title="Frecuencia empírica en las últimas 1.000 velas en que BTC recorrió esta distancia dentro de las próximas ${hLbl} bajo condiciones similares">
+            <div class="lab-reach-top">
+              <span>🎯 Prob. alcance (${hLbl}):</span>
+              <span class="lab-reach-val" style="color:${reachCol};">${reachTxt}</span>
+            </div>
+            <div class="lab-reach-track">
+              <div class="lab-reach-fill" style="width:${Math.max(4, Math.min(100, p))}%;background:${reachCol};"></div>
+            </div>
+          </div>
+        `;
+      }
+
       return `
         <div class="lab-ahead-slot ${item.side === 'inside' ? 'is-inside' : ''}">
           <div class="lab-ahead-slot-top">
@@ -4380,7 +4402,8 @@
             <span class="chart-tag-pill" style="--tag-col:${item.color};">${item.tag}</span>
             <span class="lab-ahead-price">${priceSpan}</span>
           </div>
-          <div class="lab-ahead-slot-sub">Estadística de <b>${item.tag}</b> en ${tfLabel}: <b>${wrInfo}</b></div>
+          ${reachHtml}
+          <div class="lab-ahead-slot-sub">🛡️ Acierto al operar: <b>${wrInfo}</b></div>
         </div>
       `;
     };
@@ -4454,12 +4477,19 @@
         : '🔴 Falla frecuente — Exigir más confluencia';
 
       let liveAheadTxt = '<span style="color:var(--text-muted);font-size:11px;">Mitigado / Sin nivel activo</span>';
+      let reachModalCell = '<span style="color:var(--text-muted);">--</span>';
       if (tr.liveLevel) {
         const tfOrigin = tr.liveLevel.sourceTf ? ` · Macro ${tr.liveLevel.sourceTf.toUpperCase()}` : '';
         if (tr.liveLevel.side === 'inside') {
           liveAheadTxt = `<span class="lab-trigger-live-pill inside">⚡ EN ZONA ($${fp(tr.liveLevel.price)}${tfOrigin})</span>`;
         } else {
           liveAheadTxt = `<span class="lab-trigger-live-pill ${tr.isImmediateAhead ? 'ahead' : 'subtle'}">${tr.liveLevel.side === 'above' ? '↑ Arriba' : '↓ Abajo'} a ${tr.liveLevel.distPct}% ($${fp(tr.liveLevel.price)}${tfOrigin})</span>`;
+        }
+        if (typeof tr.liveLevel.reachProbPct === 'number') {
+          const rp = tr.liveLevel.reachProbPct;
+          const rCol = rp >= 65 ? '#00e5ff' : rp >= 40 ? '#ffd740' : 'var(--text-secondary)';
+          const hLbl = tr.liveLevel.reachHorizonLabel || '4h';
+          reachModalCell = `<span style="color:${rCol};font-weight:700;">${rp}%</span> <span style="font-size:10px;color:var(--text-muted);">(${hLbl})</span>`;
         }
       }
 
@@ -4470,6 +4500,7 @@
             <div style="font-size:10px;color:var(--text-muted);margin-top:2px;">${tr.shortDesc || tr.label}</div>
           </td>
           <td>${liveAheadTxt}</td>
+          <td class="mono-cell">${reachModalCell}</td>
           <td class="mono-cell">${tr.trades} (${tr.wins}G / ${tr.losses}P)</td>
           <td class="mono-cell" style="color:${col};font-weight:700;">${tr.trades > 0 ? tr.winRate + '%' : '--'}</td>
           <td class="mono-cell" style="color:${tr.avgR > 0 ? '#00e676' : tr.trades > 0 ? '#ff7b72' : 'var(--text-muted)'};">${tr.trades > 0 ? (tr.avgR >= 0 ? '+' : '') + tr.avgR + 'R' : '--'}</td>
@@ -4758,6 +4789,7 @@
                   <tr>
                     <th>Etiqueta Gráfico</th>
                     <th>Distancia en Vivo</th>
+                    <th>Prob. Alcance</th>
                     <th>Casos</th>
                     <th>Acierto</th>
                     <th>Promedio</th>
