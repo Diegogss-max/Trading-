@@ -86,10 +86,10 @@
       : '🔵 [BAJA CONFLUENCIA]';
 
     const confDesc = confUpper === 'HIGH'
-      ? '🟢 ALTA (HIGH)'
+      ? '🟢 ALTA'
       : confUpper === 'MEDIUM'
-      ? '🟡 MEDIA (MEDIUM)'
-      : '🔵 BAJA (LOW)';
+      ? '🟡 MEDIA'
+      : '🔵 BAJA';
 
     const isLong = signal.type === 'long';
     const stratLabel = signal.strategy === 'ORB' ? 'ORB (15m/5m/1m)' : 'SMC / ICT';

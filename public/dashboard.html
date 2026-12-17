@@ -9,19 +9,19 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>SMC Trading - BTC/USDT</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
-  <link rel="stylesheet" href="css/style.css?v=20261217a">
+  <link rel="stylesheet" href="css/style.css?v=20261217b">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700;800&family=Playfair+Display:wght@700;800;900&display=swap"
     rel="stylesheet">
   <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
   <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
-  <script src="js/smc.js?v=20261217a"></script>
-  <script src="js/orb.js?v=20261217a"></script>
-  <script src="js/simulator.js?v=20261217a"></script>
-  <script src="js/mytrades.js?v=20261217a"></script>
-  <script src="js/newsSentinel.js?v=20261217a"></script>
-  <script src="js/backtestLab.js?v=20261217a"></script>
+  <script src="js/smc.js?v=20261217b"></script>
+  <script src="js/orb.js?v=20261217b"></script>
+  <script src="js/simulator.js?v=20261217b"></script>
+  <script src="js/mytrades.js?v=20261217b"></script>
+  <script src="js/newsSentinel.js?v=20261217b"></script>
+  <script src="js/backtestLab.js?v=20261217b"></script>
 </head>
 
 <body>
@@ -753,7 +753,7 @@
 
   <!-- Guide Modal -->
   <div class="guide-overlay" id="guideOverlay">
-    <div class="guide-modal">
+    <div class="guide-modal" style="max-width: 680px;">
       <div class="guide-header">
         <h2>📖 Guía de Uso — Forbes Secrets</h2>
         <button class="guide-close" id="guideClose">✕</button>
@@ -761,68 +761,117 @@
       <div class="guide-body">
         <div class="guide-section"
           style="background:linear-gradient(135deg,rgba(88,166,255,0.14),rgba(255,215,0,0.09));border:1px solid rgba(255,215,0,0.35);padding:14px;border-radius:10px;">
-          <h3 style="color:#ffd700;margin-bottom:6px;">🎓 ¿Eres nuevo o quieres practicar sin riesgo?</h3>
-          <p style="margin-bottom:10px;">Creamos una <b>Academia Interactiva</b> aparte del gráfico con lecciones
-            visuales de <b>SMC/ICT, ORB 15m▸5m▸1m y Chartismo</b>, además de 3 juegos prácticos: <i>Caza en el
-              Gráfico</i>, <i>Simulador Vela a Vela</i> y <i>Entrenador de esta Interfaz</i>.</p>
+          <h3 style="color:#ffd700;margin-bottom:6px;">🎓 ¿Eres nuevo o quieres entrenar sin arriesgar dinero?</h3>
+          <p style="margin-bottom:10px;">Tienes una <b>Academia Interactiva</b> integrada con lecciones visuales de
+            <b>SMC/ICT, ORB 15m▸5m▸1m y Chartismo</b>, además de 3 simuladores prácticos: <i>Caza en el Gráfico</i>,
+            <i>Simulador Vela a Vela</i> y <i>Entrenador de esta Interfaz</i>.</p>
           <a href="academia.html"
             style="display:inline-block;background:linear-gradient(135deg,#b8860b,#ffd700);color:#1a1200;font-weight:800;padding:8px 16px;border-radius:8px;text-decoration:none;font-size:13px;">🎮
             Abrir Academia Interactiva →</a>
         </div>
+
         <div class="guide-section">
-          <h3>🎯 Temporalidad Recomendada</h3>
-          <p><b>15 minutos</b> es tu sweet spot. Balance perfecto entre velocidad y precisión. Los Order Blocks y FVGs
-            son respetados, y puedes operar varias veces al día.</p>
-        </div>
-        <div class="guide-section">
-          <h3>⚡ Cómo Operar</h3>
+          <h3>⚡ Cómo Operar Paso a Paso</h3>
           <ol>
-            <li>Deja la app en <b>15m</b> para recibir señales</li>
-            <li>Cuando aparezca una señal con <b>confluencia 4+</b> y <b>confirmación de vela</b>, esa es tu entrada
-            </li>
-            <li>Si tiene <b>entrada refinada (LTF)</b>, usa ese precio y SL — mejor R:R</li>
-            <li>Opera solo a favor del <b>Multi-Timeframe</b> — si 4H y 1D apuntan igual, esas señales son oro</li>
-            <li>Presiona <b>"📍 Entré"</b> cuando ejecutes para trackear tu operación</li>
+            <li><b>Temporalidad ideal (15m):</b> Mantén el gráfico en <b>15m</b> para el mejor equilibrio entre precisión
+              y frecuencia. Aunque estés en 15m, el sistema vigila <b>5m y 1m en segundo plano</b> automáticamente.</li>
+            <li><b>Gráfico limpio a demanda:</b> El gráfico inicia despejado para no saturar las velas. Pulsa el botón
+              flotante <b>"👁️ Capas Esenciales"</b> (arriba a la izquierda del gráfico) o ve a la pestaña <b>Capas</b>
+              para mostrar u ocultar dibujos (<i>apagar capas visuales nunca desactiva las alertas</i>).</li>
+            <li><b>Revisa el contexto antes de entrar:</b> Mira arriba en la pestaña <b>Análisis</b> el <b>Estado Actual</b>
+              y verifica en la pestaña <b>Mercado</b> que <b>4H y 1D</b> acompañen tu dirección.</li>
+            <li><b>Ejecuta con ventaja:</b> Cuando llegue una señal (puedes conectar <b>Telegram</b> en el ícono ✈️ arriba
+              a la derecha), fíjate que diga <b>✅ ENTRAR AHORA</b>. Si incluye <b>Entrada Refinada LTF</b>, usa ese
+              precio y Stop Loss reducido para obtener mejor ratio Riesgo/Beneficio (R:R).</li>
+            <li><b>Registra tu trade:</b> Presiona <b>"📍 Entré"</b> en la señal para dibujar tus líneas de Entrada, TP y
+              SL en vivo sobre el gráfico y llevar tu estadística real en <b>Mis Operaciones</b>.</li>
           </ol>
         </div>
+
         <div class="guide-section">
-          <h3>🚦 Niveles de Confianza</h3>
+          <h3>🏛️ Dos Motores Independientes: SMC/ICT + ORB</h3>
           <ul>
-            <li><b style="color:#3fb950">HIGH</b> (6+ confluencias) — Alta probabilidad. Ideal para entrar.</li>
-            <li><b style="color:#d29922">MEDIUM</b> (4-5 confluencias) — Buena señal, entra con precaución.</li>
-            <li><b style="color:#484f58">LOW</b> (2-3 confluencias) — Mínimo requerido. Mejor esperar o dejar pasar.
+            <li><b style="color:#58a6ff;">SMC / ICT:</b> Detecta compras en <b>Descuento</b> y ventas en <b>Premium</b>
+              sobre Order Blocks, FVGs y Barridos de Liquidez dentro de horarios institucionales (<i>Killzones</i>),
+              refinando la entrada en 5m/1m.</li>
+            <li><b style="color:#00e5ff;">ORB (15m ▸ 5m ▸ 1m):</b> Marca el rango de los primeros 15m de apertura de Wall
+              Street (<b>11:30 AM Chile</b> en verano / 09:30 NY con ajuste DST automático), confirma la ruptura con
+              cuerpo en <b>5m</b> y dispara el gatillo en <b>1m</b>.
+              <br><span style="font-size:12px;color:var(--text-muted);">• <b>Regla de 1 solo impulso diario:</b> Si el 1er
+                rompimiento paga su recorrido, queda sellado como <b style="color:#00e676;">✅ Cumplido</b> y no persigue
+                segundas rupturas tardías. Si el 1er intento falla rápido sin desplazar (<b style="color:#ffd740;">✖
+                  Fake</b>), habilita una única <b style="color:#00e5ff;">🔄 Reversión</b> al extremo opuesto.</span>
             </li>
           </ul>
         </div>
+
         <div class="guide-section">
-          <h3>✅ / ⛔ Factibilidad</h3>
-          <p><b>✅ ENTRAR</b> — El precio aún permite buena entrada (R:R favorable).</p>
-          <p><b>⛔ NO ENTRAR</b> — Ya no conviene (precio cerca del TP, SL, o R:R malo).</p>
-        </div>
-        <div class="guide-section">
-          <h3>📊 Qué Significan las Líneas</h3>
+          <h3>🚦 Prioridades (P1 ▸ P2 ▸ P3) y Niveles de Confianza</h3>
+          <p style="margin-bottom:8px;">Cada señal ordena sus razones en 3 niveles: <b>P1</b> (Tendencia Macro 1.000
+            velas + Volumen predominante), <b>P2</b> (Gatillo principal SMC u ORB + expansión de velas) y <b>P3</b>
+            (Confirmaciones extra: velas de rechazo, chartismo, sinergia y noticias).</p>
           <ul>
-            <li><b style="color:#00e5ff">━━ ORB High</b> / <b style="color:#ff4081">━━ ORB Low</b> — Rango de apertura
-              diario (1ra vela 15m: 11:30 AM Chile en verano / 09:30 AM NY). Ruptura confirmada en 5m + entrada afinada
-              en 1m.</li>
-            <li><b style="color:#00e676">━━ OB Bull</b> — Order Block alcista. Zona de compra institucional.</li>
-            <li><b style="color:#ff1744">━━ OB Bear</b> — Order Block bajista. Zona de venta institucional.</li>
-            <li><b style="color:#ce93d8">┄┄ FVG Bull</b> — Fair Value Gap alcista. Imbalance que el precio tiende a
-              llenar.</li>
-            <li><b style="color:#ffb74d">┄┄ FVG Bear</b> — Fair Value Gap bajista.</li>
-            <li><b style="color:#ffd600">··· LIQ</b> — Zona de liquidez. Donde están los stop losses del mercado.</li>
-            <li><b style="color:#90a4ae">── EQ</b> — Equilibrio (50% del rango). Arriba = Premium, Abajo = Discount.
-            </li>
+            <li><b style="color:#00e676">ALTA</b> — Contexto <b>P1 alineado a favor</b> + gatillo fuerte y confirmaciones
+              sólidas. Mayor probabilidad estadística (alerta sonora completa).</li>
+            <li><b style="color:#ffd700">MEDIA</b> — Buen gatillo técnico con contexto macro parcial o moderado. Operar
+              con gestión de riesgo estricta.</li>
+            <li><b style="color:#58a6ff">BAJA</b> — Confluencia mínima o mercado exigente. Conviene esperar confirmación
+              adicional o dejar pasar.</li>
           </ul>
         </div>
+
+        <div class="guide-section">
+          <h3>✅ / ⛔ Semáforo de Factibilidad en Tiempo Real</h3>
+          <p><b>✅ ENTRAR AHORA</b> — El precio actual sigue cerca de la zona óptima y mantiene un R:R favorable.</p>
+          <p><b>⛔ NO ENTRAR</b> — El precio ya se escapó hacia el TP, retrocedió profundo hacia el SL o reingresó al
+            rango ORB. Te protege de perseguir entradas tardías.</p>
+        </div>
+
+        <div class="guide-section">
+          <h3>🔬 Funciones Avanzadas que Debes Conocer</h3>
+          <ul>
+            <li><b>Pestaña Análisis (Evidencia de 1.000 velas):</b> Evalúa cómo rindió BTC cuando estuvo igual que hoy.
+              En <b>📡 Niveles por delante</b> verás dos métricas distintas: <b>🎯 Prob. alcance (4h)</b> (probabilidad
+              real de que el precio llegue a tocar ese nivel pronto) y <b>🛡️ Acierto al operar</b> (Win Rate histórico
+              cuando dio entrada ahí). Además puedes pulsar <b>"📍 Ver"</b> en casos pasados para inspeccionarlos en el
+              gráfico o activar filtros inteligentes con 1 clic.</li>
+            <li><b>Pestaña Noticias (Centinela BTCUSDT):</b> Escanea catalizadores directos (BTC/ETF) y macroeconómicos
+              (Fed/IPC/USD) en hora de Chile, bloqueando automáticamente entradas nuevas durante latigazos de noticias de
+              alto impacto (<b>3★</b>).</li>
+            <li><b>Capa "Señales Gráfico" y "🧪 Señal Prueba":</b> En <b>Capas</b>, activa <i>Señales Gráfico</i> para
+              dibujar sobre las velas las flechas y niveles Entrada/SL/TP de las señales activas. En <b>Señales</b>, usa
+              <i>🧪 Señal Prueba</i> para probar el audio y tu conexión con Telegram cuando quieras.</li>
+          </ul>
+        </div>
+
+        <div class="guide-section">
+          <h3>📊 Qué Significan las Líneas del Gráfico</h3>
+          <ul>
+            <li><b style="color:#00e5ff">━━ ORB High</b> / <b style="color:#ff4081">━━ ORB Low</b> — Techo y piso del
+              rango de apertura de 15m (con marcadores <b style="color:#00e676">✅ Cumplido</b>, <b
+                style="color:#00e5ff">🔄 Reversión</b> o <b style="color:#ffd740">✖ Fake</b>).</li>
+            <li><b style="color:#00e676">━━ OB Bull</b> / <b style="color:#ff1744">━━ OB Bear</b> — Order Blocks alcistas
+              (demanda institucional) y bajistas (oferta institucional) más cercanos al precio.</li>
+            <li><b style="color:#ce93d8">┄┄ FVG Bull</b> / <b style="color:#ffb74d">┄┄ FVG Bear</b> — Imbalances /
+              vacíos de liquidez pendientes de mitigar (se descartan automáticamente al mitigarse el 50% CE).</li>
+            <li><b style="color:#ffd600">··· LIQ High / Low</b> — Piscinas de liquidez donde descansan los Stop Loss del
+              mercado.</li>
+            <li><b style="color:#42a5f5">┄┄ BOS</b> / <b style="color:#ffa726">┄┄ CHoCH</b> — Quiebre a favor de
+              tendencia (BOS) o cambio de carácter (CHoCH), trazados desde el máximo/mínimo roto hasta la vela que
+              confirma con cuerpo.</li>
+            <li><b style="color:#90a4ae">══ EQUILIBRIO</b> — Mitad (50%) del rango estructural: arriba es <b>Premium</b>
+              (zona cara, priorizar ventas) y abajo es <b>Descuento</b> (zona barata, priorizar compras).</li>
+          </ul>
+        </div>
+
         <div class="guide-section">
           <h3>🧠 Reglas de Oro</h3>
           <ul>
-            <li>Nunca operes contra la tendencia de 4H y 1D</li>
-            <li>Espera confirmación de vela antes de entrar</li>
-            <li>Respeta siempre tu Stop Loss</li>
-            <li>Solo opera durante Killzones (London Open, NY Open)</li>
-            <li>Si no hay señal clara, no operes. La paciencia paga.</li>
+            <li>Prioriza señales <b>ALTA</b> donde la tendencia Macro (4H/1D) y el Volumen (P1) empujen juntos.</li>
+            <li>No persigas el precio si el semáforo ya cambió a <b>⛔ NO ENTRAR</b>.</li>
+            <li>En ORB, opera el <b>primer impulso limpio</b> de la sesión (o la reversión inmediata tras un Fakeout),
+              evitando sobreoperar el rango horas después.</li>
+            <li>Respeta siempre tu Stop Loss y evita abrir operaciones minutos antes de una noticia <b>3★</b>.</li>
           </ul>
         </div>
       </div>
@@ -984,15 +1033,15 @@
             cuando...</label>
           <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:pointer">
             <input type="checkbox" id="tgNotifyHigh" checked style="width:16px;height:16px;accent-color:#00e676;">
-            <span>Señal con confluencia ALTA (High)</span>
+            <span>Señal con confianza <b>ALTA</b></span>
           </label>
           <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:pointer">
             <input type="checkbox" id="tgNotifyMedium" checked style="width:16px;height:16px;accent-color:#d29922;">
-            <span>Señal con confluencia MEDIA (Medium)</span>
+            <span>Señal con confianza <b>MEDIA</b></span>
           </label>
           <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:pointer">
             <input type="checkbox" id="tgNotifyLow" checked style="width:16px;height:16px;accent-color:#58a6ff;">
-            <span>Señal con confluencia BAJA (Low)</span>
+            <span>Señal con confianza <b>BAJA</b></span>
           </label>
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
             <input type="checkbox" id="tgNotifyMacro" checked style="width:16px;height:16px;accent-color:#ef5350;">
@@ -1121,8 +1170,8 @@
     </div>
   </div>
 
-  <script src="js/telegram.js?v=20261217a"></script>
-  <script src="js/app.js?v=20261217a"></script>
+  <script src="js/telegram.js?v=20261217b"></script>
+  <script src="js/app.js?v=20261217b"></script>
 </body>
 
 </html>

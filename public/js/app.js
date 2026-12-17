@@ -2161,7 +2161,8 @@
         _lastSignalsRenderSignature = emptyKey;
         if (activeStrategyFilter !== 'all' || activeSignalFilter !== 'all') {
           const stratTxt = activeStrategyFilter !== 'all' ? ` [${activeStrategyFilter}]` : '';
-          const confTxt = activeSignalFilter !== 'all' ? ` con confianza <b>${activeSignalFilter.toUpperCase()}</b>` : '';
+          const filterEsMap = { high: 'ALTA', medium: 'MEDIA', low: 'BAJA' };
+          const confTxt = activeSignalFilter !== 'all' ? ` con confianza <b>${filterEsMap[activeSignalFilter] || activeSignalFilter.toUpperCase()}</b>` : '';
           sc.innerHTML = `<div class="no-signals onboarding-state">🔍 No hay señales activas${stratTxt}${confTxt} en este momento.</div>`;
         } else {
           sc.innerHTML = '<div class="no-signals onboarding-state">☕ Esperando confluencia institucional (SMC/ICT u ORB 15m▸5m▸1m) en BTC/USDT.</div>';
@@ -2263,7 +2264,7 @@
           <div class="refined-entry-badge">
             <div class="refined-header">🎯 Entrada Refinada LTF (1:${s.refined.rr})</div>
             <div class="refined-details">
-              <div class="refined-detail"><span>Entry:</span><span>$${fp(s.refined.entry)}</span></div>
+              <div class="refined-detail"><span>Entrada:</span><span>$${fp(s.refined.entry)}</span></div>
               <div class="refined-detail"><span>SL:</span><span style="color:#ef5350">$${fp(s.refined.sl)}</span></div>
               <div class="refined-detail"><span>Mejora:</span><span style="color:#00e676">SL -${s.refined.improvement.slReductionPercent}%</span></div>
             </div>
