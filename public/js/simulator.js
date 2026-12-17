@@ -4,14 +4,78 @@ const SignalTracker = (function () {
 
   let activeSignals = [];
   let historySignals = [];
-  let dismissedFingerprints = [];
+  let dismissedRecords = [];
 
-  function makeFingerprint(signal) {
+  function getEffectiveEntry(signal) {
+    return Number(signal.refined && signal.refined.entry ? signal.refined.entry : signal.entry) || 0;
+  }
+
+  function getEffectiveRR(signal) {
+    return parseFloat(signal.refined && signal.refined.rr ? signal.refined.rr : signal.rr) || 0;
+  }
+
+  function makeSignalIdentity(signal) {
     const strat = (signal.strategy || 'SMC').toUpperCase();
     const type = signal.type || 'long';
     const tf = signal.timeframe || '15m';
-    const roundedEntry = Math.round(Number(signal.entry || 0) / 15) * 15;
-    return `${strat}:${type}:${tf}:${roundedEntry}`;
+    const candleTime = signal.time || 0;
+    return {
+      key: `${strat}:${type}:${tf}`,
+      strat,
+      type,
+      tf,
+      candleTime,
+      entry: getEffectiveEntry(signal),
+      rawEntry: Number(signal.entry) || 0,
+      rr: getEffectiveRR(signal),
+      rankScore: Number(signal.rankScore) || 0,
+      hasRefined: !!(signal.refined && signal.refined.entry)
+    };
+  }
+
+  /**
+   * Determines whether a new signal on the same setup offers a meaningfully BETTER entry
+   * or upgraded context than a previously dismissed one (so we never silence improved entries!).
+   */
+  function hasBetterEntryOrContext(candidateSig, dismissedRec) {
+    const cand = makeSignalIdentity(candidateSig);
+    if (cand.key !== dismissedRec.key) return true;
+
+    // 1. Better entry price in the trade's favor (e.g. cheaper LONG pullback or higher SHORT bounce by >= 0.08%)
+    if (cand.entry > 0 && dismissedRec.entry > 0) {
+      const minImprovementMove = dismissedRec.entry * 0.0008; // ~0.08% (e.g. ~$70 on $90k BTC)
+      if (cand.type === 'long' && cand.entry <= dismissedRec.entry - minImprovementMove) {
+        return true;
+      }
+      if (cand.type === 'short' && cand.entry >= dismissedRec.entry + minImprovementMove) {
+        return true;
+      }
+    }
+
+    // 2. Better Risk/Reward ratio (e.g. tighter SL or LTF refinement improved R:R by >= +0.15)
+    if (cand.rr >= (dismissedRec.rr || 0) + 0.15) {
+      return true;
+    }
+
+    // 3. Newly confirmed LTF refined entry that wasn't present when dismissed
+    if (cand.hasRefined && !dismissedRec.hasRefined) {
+      return true;
+    }
+
+    // 4. Upgraded context / confluence score (e.g. new candle rejection, sweep, or higher P1/P2/P3 rank)
+    if (cand.rankScore >= (dismissedRec.rankScore || 0) + 2) {
+      return true;
+    }
+
+    // 5. New candle closed and price moved meaningfully (new bar evaluation)
+    if (cand.candleTime > 0 && dismissedRec.candleTime > 0 && cand.candleTime > dismissedRec.candleTime) {
+      const priceShift = Math.abs(cand.entry - dismissedRec.entry);
+      if (priceShift >= dismissedRec.entry * 0.0005) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   function load() {
@@ -20,28 +84,32 @@ const SignalTracker = (function () {
       activeSignals = data.active || [];
       historySignals = data.history || [];
       const now = Date.now();
-      dismissedFingerprints = (data.dismissed || []).filter(d => now - d.ts < 4 * 3600 * 1000);
+      dismissedRecords = (data.dismissedRecords || []).filter(d => d && d.key && now - d.ts < 30 * 60 * 1000);
     } catch (e) { /* ignore */ }
   }
 
   function save() {
     const now = Date.now();
-    dismissedFingerprints = dismissedFingerprints.filter(d => now - d.ts < 4 * 3600 * 1000).slice(0, 80);
+    dismissedRecords = dismissedRecords.filter(d => d && d.key && now - d.ts < 30 * 60 * 1000).slice(0, 50);
     localStorage.setItem('smc_signals', JSON.stringify({
       active: activeSignals,
       history: historySignals.slice(0, 100),
-      dismissed: dismissedFingerprints
+      dismissedRecords
     }));
   }
 
   function addSignal(signal) {
     const sigStrategy = signal.strategy || 'SMC';
     if (!signal.isDemo) {
-      const fpKey = makeFingerprint(signal);
-      const isDismissed = dismissedFingerprints.some(
-        d => d.fp === fpKey && Date.now() - d.ts < 90 * 60 * 1000
+      const candId = makeSignalIdentity(signal);
+      // Only suppress if it is the exact same unimproved tick within 15 minutes;
+      // IMMEDIATELY allow it through if price offers a better entry, better R:R, LTF refinement, or stronger context!
+      const matchingDismissed = dismissedRecords.find(
+        d => d.key === candId.key && Date.now() - d.ts < 15 * 60 * 1000
       );
-      if (isDismissed) return null;
+      if (matchingDismissed && !hasBetterEntryOrContext(signal, matchingDismissed)) {
+        return null;
+      }
     }
     const isDup = activeSignals.some(
       s =>
@@ -60,6 +128,7 @@ const SignalTracker = (function () {
       sl: signal.sl,
       tp: signal.tp,
       rr: signal.rr,
+      time: signal.time || 0,
       confidence: signal.confidence,
       rankScore: signal.rankScore || 0,
       priorityBreakdown: signal.priorityBreakdown || null,
@@ -86,7 +155,9 @@ const SignalTracker = (function () {
     if (idx !== -1) {
       const removed = activeSignals[idx];
       if (opts.rememberDismiss && !removed.isDemo) {
-        dismissedFingerprints.unshift({ fp: makeFingerprint(removed), ts: Date.now() });
+        const rec = { ...makeSignalIdentity(removed), ts: Date.now() };
+        // Replace any older record for this strategy/direction/timeframe with the latest dismissed baseline
+        dismissedRecords = [rec, ...dismissedRecords.filter(d => d.key !== rec.key)];
       }
       activeSignals.splice(idx, 1);
       save();
