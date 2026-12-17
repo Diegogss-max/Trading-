@@ -444,14 +444,20 @@ const ORB = (function () {
   function findORBTarget(entryPrice, direction, orbSession, smcContext) {
     const orbSize = Math.max(orbSession.orbHigh - orbSession.orbLow, entryPrice * 0.002);
     const candidates = [];
+    const maxCapDist = Math.max(orbSize * 3.5, entryPrice * 0.03);
 
     if (direction === 'long') {
       candidates.push(orbSession.orbHigh + orbSize * 1.5);
       candidates.push(orbSession.orbHigh + orbSize * 2.0);
       if (smcContext) {
         for (const liq of (smcContext.liquidity || [])) {
-          if (liq.type && liq.type.includes('high') && liq.price > entryPrice + orbSize * 0.8) {
+          if (liq.type && liq.type.includes('high') && liq.price > entryPrice + orbSize * 0.8 && liq.price <= entryPrice + maxCapDist) {
             candidates.push(liq.price);
+          }
+        }
+        for (const mz of (smcContext.macroZones || [])) {
+          if ((mz.key === 'liq_high' || mz.key === 'fvg_bear') && mz.bottom > entryPrice + orbSize * 0.8 && mz.bottom <= entryPrice + maxCapDist) {
+            candidates.push(mz.bottom);
           }
         }
       }
@@ -461,8 +467,13 @@ const ORB = (function () {
       candidates.push(orbSession.orbLow - orbSize * 2.0);
       if (smcContext) {
         for (const liq of (smcContext.liquidity || [])) {
-          if (liq.type && liq.type.includes('low') && liq.price < entryPrice - orbSize * 0.8) {
+          if (liq.type && liq.type.includes('low') && liq.price < entryPrice - orbSize * 0.8 && liq.price >= entryPrice - maxCapDist) {
             candidates.push(liq.price);
+          }
+        }
+        for (const mz of (smcContext.macroZones || [])) {
+          if ((mz.key === 'liq_low' || mz.key === 'fvg_bull') && mz.top < entryPrice - orbSize * 0.8 && mz.top >= entryPrice - maxCapDist) {
+            candidates.push(mz.top);
           }
         }
       }

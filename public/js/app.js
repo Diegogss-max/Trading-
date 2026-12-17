@@ -58,7 +58,107 @@
 
   const TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h', '1d'];
   const MAX_CANDLES = 1000;
+  // Hybrid Historical Context Architecture:
+  // - Initial fast-boot loads 1,000 bars immediately so the app opens in <1s.
+  // - Background pagination immediately expands 1W (full since 2017), 1D (~3,500 bars / ~9.5 yrs),
+  //   4H (~3,000 bars / ~1.4 yrs), 1H (~2,000 bars), and 15m (~2,000 bars / ~21 days).
+  // - Scrolling left on the chart lazy-loads even more historical blocks on demand up to LAZY_MAX_CANDLES_BY_TF!
+  const TARGET_CANDLES_BY_TF = {
+    '1w': 1000,
+    '1d': 3500,
+    '4h': 3000,
+    '1h': 2000,
+    '15m': 2000,
+    '5m': 1000,
+    '1m': 1000
+  };
+  const LAZY_MAX_CANDLES_BY_TF = {
+    '1d': 4500,
+    '4h': 6000,
+    '1h': 5000,
+    '15m': 5000,
+    '5m': 4000,
+    '1m': 3000
+  };
+  const _historyExhaustedByTf = {};
+  const _lazyFetchingByTf = {};
   const _lastIntrabarAnalysis = {};
+
+  function parseKlinesBatch(data, nowMs) {
+    if (!Array.isArray(data)) return [];
+    return data.map(k => ({
+      time: Math.floor(k[0] / 1000),
+      open: +k[1],
+      high: +k[2],
+      low: +k[3],
+      close: +k[4],
+      volume: +k[5],
+      closed: Number(k[6]) <= nowMs
+    }));
+  }
+
+  async function fetchOlderHistoryBlocks(tf, targetTotal) {
+    if (_lazyFetchingByTf[tf] || _historyExhaustedByTf[tf]) return false;
+    const existing = candleData[tf] || [];
+    if (existing.length === 0 || existing.length >= targetTotal) return false;
+
+    _lazyFetchingByTf[tf] = true;
+    let addedAny = false;
+    try {
+      let currentArr = candleData[tf] || [];
+      let safetyPages = 0;
+      while (currentArr.length < targetTotal && safetyPages < 4) {
+        safetyPages++;
+        const oldestSec = currentArr[0].time;
+        const endTimeMs = oldestSec * 1000 - 1;
+        const need = Math.min(1000, targetTotal - currentArr.length);
+        if (need <= 0) break;
+
+        const resp = await fetch(`https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${tf}&limit=${need}&endTime=${endTimeMs}`);
+        if (!resp.ok) break;
+        const raw = await resp.json();
+        const nowMs = Date.now();
+        const olderBatch = parseKlinesBatch(raw, nowMs).filter(c => c.time < oldestSec);
+
+        if (olderBatch.length === 0) {
+          _historyExhaustedByTf[tf] = true;
+          break;
+        }
+
+        currentArr = [...olderBatch, ...currentArr];
+        candleData[tf] = currentArr;
+        addedAny = true;
+
+        if (olderBatch.length < need) {
+          _historyExhaustedByTf[tf] = true;
+          break;
+        }
+      }
+    } catch (e) {
+      /* network hiccup during history backfill */
+    } finally {
+      _lazyFetchingByTf[tf] = false;
+    }
+    return addedAny;
+  }
+
+  function refreshMacroHTFContext() {
+    for (const tf of ['4h', '1d']) {
+      if (candleData[tf] && candleData[tf].length > 50) {
+        htfAnalysis[tf] = {
+          structure: SMC.analyzeStructure(candleData[tf]),
+          volume: SMC.analyzeVolume(candleData[tf])
+        };
+      }
+    }
+    if (typeof SMC !== 'undefined' && SMC.buildMacroInstitutionalMap) {
+      htfAnalysis.macroMap = SMC.buildMacroInstitutionalMap({
+        '1w': candleData['1w'] || [],
+        '1d': candleData['1d'] || [],
+        '4h': candleData['4h'] || []
+      });
+    }
+  }
 
   function init() {
     // Diego Bypass Backdoor (MVP Skip)
@@ -289,41 +389,99 @@
         chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
       }
     }).observe(container);
+
+    // Lazy left-edge historical loader: when the user scrolls/zooms near the oldest loaded candle,
+    // automatically fetch 1,000 older bars from Binance and preserve their current viewport!
+    chart.timeScale().subscribeVisibleLogicalRangeChange(async (logicalRange) => {
+      if (!logicalRange || _activeAssetMode === 'VOO') return;
+      if (logicalRange.from < 35) {
+        const tf = currentTimeframe;
+        const currentArr = candleData[tf] || [];
+        const maxAllowed = LAZY_MAX_CANDLES_BY_TF[tf] || 4000;
+        if (currentArr.length === 0 || currentArr.length >= maxAllowed || _lazyFetchingByTf[tf] || _historyExhaustedByTf[tf]) {
+          return;
+        }
+        const prevLen = currentArr.length;
+        const prevRange = chart.timeScale().getVisibleLogicalRange();
+        const added = await fetchOlderHistoryBlocks(tf, Math.min(maxAllowed, prevLen + 1000));
+        if (added && tf === currentTimeframe) {
+          const updatedArr = candleData[tf];
+          const prependedCount = updatedArr.length - prevLen;
+          candleSeries.setData(updatedArr);
+          if (prevRange && prependedCount > 0) {
+            chart.timeScale().setVisibleLogicalRange({
+              from: prevRange.from + prependedCount,
+              to: prevRange.to + prependedCount
+            });
+          }
+          if (tf === '1d' || tf === '4h') refreshMacroHTFContext();
+          runAnalysis(tf);
+        }
+      }
+    });
   }
 
   async function loadAllData() {
-    await Promise.all(TIMEFRAMES.map(async (tf) => {
+    // 1. Fast first paint: fetch 1,000 latest bars for all chart timeframes + 1W macro history
+    await Promise.all([...TIMEFRAMES, '1w'].map(async (tf) => {
       try {
         const resp = await fetch(`https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${tf}&limit=${MAX_CANDLES}`);
         const data = await resp.json();
-        const nowMs = Date.now();
-        candleData[tf] = Array.isArray(data)
-          ? data.map(k => ({
-              time: Math.floor(k[0] / 1000),
-              open: +k[1],
-              high: +k[2],
-              low: +k[3],
-              close: +k[4],
-              volume: +k[5],
-              closed: Number(k[6]) <= nowMs
-            }))
-          : [];
+        candleData[tf] = parseKlinesBatch(data, Date.now());
+        if (candleData[tf].length < MAX_CANDLES) {
+          _historyExhaustedByTf[tf] = true;
+        }
       } catch (e) {
         candleData[tf] = [];
       }
     }));
 
-    for (const tf of ['4h', '1d']) {
-      if (candleData[tf] && candleData[tf].length > 50) {
-        htfAnalysis[tf] = {
-          structure: SMC.analyzeStructure(candleData[tf]),
-          volume: SMC.analyzeVolume(candleData[tf])
-        };
-      }
-    }
+    refreshMacroHTFContext();
 
     displayTimeframe(currentTimeframe);
     connectBinanceWS();
+
+    // 2. Non-blocking Deep Multi-Year Backfill (1D full history since 2017 ~3,500 bars, 4H ~3,000 bars, 1H & 15m ~2,000 bars)
+    (async () => {
+      const deepTfs = ['1d', '4h', '15m', '1h'];
+      let anyMacroUpdated = false;
+      let activeTfUpdated = false;
+
+      await Promise.all(deepTfs.map(async (tf) => {
+        const target = TARGET_CANDLES_BY_TF[tf] || MAX_CANDLES;
+        const prevLen = (candleData[tf] || []).length;
+        const ok = await fetchOlderHistoryBlocks(tf, target);
+        if (ok) {
+          if (tf === '1d' || tf === '4h') anyMacroUpdated = true;
+          if (tf === currentTimeframe && (candleData[tf] || []).length > prevLen) {
+            activeTfUpdated = prevLen;
+          }
+        }
+      }));
+
+      if (anyMacroUpdated) {
+        refreshMacroHTFContext();
+      }
+
+      if (activeTfUpdated && chart && candleSeries) {
+        const updatedArr = candleData[currentTimeframe];
+        const prependedCount = updatedArr.length - activeTfUpdated;
+        const prevRange = chart.timeScale().getVisibleLogicalRange();
+        candleSeries.setData(updatedArr);
+        if (prevRange && prependedCount > 0) {
+          chart.timeScale().setVisibleLogicalRange({
+            from: prevRange.from + prependedCount,
+            to: prevRange.to + prependedCount
+          });
+        }
+      }
+
+      if (anyMacroUpdated || activeTfUpdated) {
+        delete _liveLevelsByTf[currentTimeframe];
+        runAnalysis(currentTimeframe);
+      }
+    })();
+
     await loadMacroNews(); // Cargar noticias macroeconómicas del servidor
     if (typeof NewsSentinel !== 'undefined') {
       NewsSentinel.onUpdate(() => {
@@ -645,7 +803,8 @@
           candles[candles.length - 1].closed = true;
         }
         candles.push(candle);
-        if (candles.length > MAX_CANDLES) candles.shift();
+        const capForTf = Math.max(LAZY_MAX_CANDLES_BY_TF[tf] || MAX_CANDLES, TARGET_CANDLES_BY_TF[tf] || MAX_CANDLES);
+        if (candles.length > capForTf) candles.shift();
         isNewBar = true;
       }
 
@@ -657,12 +816,7 @@
         nowMs - _lastIntrabarAnalysis[tf] >= 2000;
 
       if ((tf === '4h' || tf === '1d') && (candle.closed || isNewBar)) {
-        if (candles.length > 50) {
-          htfAnalysis[tf] = {
-            structure: SMC.analyzeStructure(candles),
-            volume: SMC.analyzeVolume(candles)
-          };
-        }
+        refreshMacroHTFContext();
       }
 
         if (tf === currentTimeframe) {
@@ -782,7 +936,8 @@
           } else {
             if (candlesArr.length > 0) candlesArr[candlesArr.length - 1].closed = true;
             candlesArr.push(c);
-            if (candlesArr.length > MAX_CANDLES) candlesArr.shift();
+            const capForTf = Math.max(LAZY_MAX_CANDLES_BY_TF[fetchTf] || MAX_CANDLES, TARGET_CANDLES_BY_TF[fetchTf] || MAX_CANDLES);
+            if (candlesArr.length > capForTf) candlesArr.shift();
           }
 
           if (fetchTf === currentTimeframe) {
@@ -808,7 +963,8 @@
   }
 
   function build15mSMCContext(tf, currentCtx) {
-    if (tf === '15m') return currentCtx;
+    const macroZones = (htfAnalysis && htfAnalysis.macroMap && htfAnalysis.macroMap.zones) || [];
+    if (tf === '15m') return { ...currentCtx, macroZones };
     const c15 = candleData['15m'];
     if (!c15 || c15.length < 50) return null;
     const st = SMC.analyzeStructure(c15);
@@ -819,7 +975,8 @@
       liquidity: SMC.detectLiquidity(c15, st),
       pd: SMC.calculatePremiumDiscount(c15, st),
       volume: SMC.analyzeVolume(c15),
-      patterns: SMC.detectPatterns(c15, st)
+      patterns: SMC.detectPatterns(c15, st),
+      macroZones
     };
   }
 
@@ -994,8 +1151,10 @@
     drawAnalysis(structure, obs, fvgs, liquidity, pd, finalSmcSignals, orbResult);
     updatePanel(structure, obs, fvgs, liquidity, pd, finalSmcSignals, volume, session, htfTrend, signals, orbResult);
 
-    // Keep live SMC levels cached per timeframe and dynamically update the Analysis tab's "Ahead Radar" & trigger ranking in real time
-    _liveLevelsByTf[tf] = { structure, obs, fvgs, liquidity, pd };
+    // Keep live SMC levels cached per timeframe (enriched with deep Multi-Year Macro Zones from 1W/1D/4H)
+    // and dynamically update the Analysis tab's "Ahead Radar" & trigger ranking in real time
+    const macroZones = (htfAnalysis && htfAnalysis.macroMap && htfAnalysis.macroMap.zones) || [];
+    _liveLevelsByTf[tf] = { structure, obs, fvgs, liquidity, pd, macroZones };
     if (_lastBacktestReport && _lastBacktestReport.timeframe === tf && candles.length > 0) {
       refreshLiveAnalysisAheadRadar(candles[candles.length - 1].close);
     }
@@ -1594,6 +1753,19 @@
     document.getElementById('fvgCount').textContent = fvgs.length;
     document.getElementById('liqCount').textContent = liquidity.length;
     document.getElementById('bosCount').textContent = (structure.bos || []).length + (structure.choch || []).length;
+
+    // Multi-Year Macro Memory Status
+    const macroHistEl = document.getElementById('ctxMacroHistory');
+    if (macroHistEl) {
+      const tfBars = (candleData[currentTimeframe] || []).length;
+      const mm = htfAnalysis && htfAnalysis.macroMap;
+      if (mm && mm.counts) {
+        const yrs = mm.counts.d1 > 0 ? (mm.counts.d1 / 365).toFixed(1) : '2.7';
+        macroHistEl.textContent = `${tfBars}v (${currentTimeframe}) · 1W/1D ${yrs} años (${mm.zones.length} zonas)`;
+      } else {
+        macroHistEl.textContent = `${tfBars} velas en ${currentTimeframe}`;
+      }
+    }
 
     // Feed the SMC + ORB Diagnostic Ticker with fresh market data
     updateTickerState(structure, obs, fvgs, liquidity, pd, signals, volume, session, htfTrend, ictData, orbResult || _latestOrbResult);
@@ -3640,16 +3812,21 @@
   let _lastLiveRadarUpdateMs = 0;
 
   function buildLiveLevelsForTf(targetTf) {
-    if (_liveLevelsByTf[targetTf]) return _liveLevelsByTf[targetTf];
+    const macroZones = (htfAnalysis && htfAnalysis.macroMap && htfAnalysis.macroMap.zones) || [];
+    if (_liveLevelsByTf[targetTf]) {
+      _liveLevelsByTf[targetTf].macroZones = macroZones;
+      return _liveLevelsByTf[targetTf];
+    }
     const cArr = candleData[targetTf];
-    if (!cArr || cArr.length < 50 || typeof SMC === 'undefined') return null;
+    if (!cArr || cArr.length < 50 || typeof SMC === 'undefined') return { macroZones };
     const st = SMC.analyzeStructure(cArr);
     const lvls = {
       structure: st,
       obs: SMC.detectOrderBlocks(cArr, st),
       fvgs: SMC.detectFVG(cArr),
       liquidity: SMC.detectLiquidity(cArr, st),
-      pd: SMC.calculatePremiumDiscount(cArr, st)
+      pd: SMC.calculatePremiumDiscount(cArr, st),
+      macroZones
     };
     _liveLevelsByTf[targetTf] = lvls;
     return lvls;

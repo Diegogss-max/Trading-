@@ -904,9 +904,9 @@ const SMC = (function () {
         const isInside = currentPrice >= ob.bottom && currentPrice <= ob.top;
         const isNear = Math.abs(currentPrice - ob.top) <= proximityThreshold || Math.abs(ob.bottom - currentPrice) <= proximityThreshold;
         if (isInside || isNear) {
-          const confluence = scoreConfluence('long', { ob, pd, session, liquidity, closedCandles, volData, secPatterns });
+          const confluence = scoreConfluence('long', { ob, pd, session, liquidity, closedCandles, volData, secPatterns, htfAnalysis, currentPrice });
           const sl = ob.bottom - (ob.top - ob.bottom) * 0.3;
-          const tp = findTarget(currentPrice, 'long', fvgs, liquidity, pd);
+          const tp = findTarget(currentPrice, 'long', fvgs, liquidity, pd, htfAnalysis);
           const rr = calcRR(currentPrice, sl, tp);
           if (sl < currentPrice && tp > currentPrice && rr >= 1.0) {
             signals.push({
@@ -929,9 +929,9 @@ const SMC = (function () {
         const isInside = currentPrice >= fvg.bottom && currentPrice <= fvg.top;
         const isNear = Math.abs(currentPrice - fvg.top) <= proximityThreshold || Math.abs(fvg.bottom - currentPrice) <= proximityThreshold;
         if (isInside || isNear) {
-          const confluence = scoreConfluence('long', { fvg, pd, session, liquidity, closedCandles, volData, secPatterns });
+          const confluence = scoreConfluence('long', { fvg, pd, session, liquidity, closedCandles, volData, secPatterns, htfAnalysis, currentPrice });
           const sl = fvg.bottom - (fvg.top - fvg.bottom) * 0.5;
-          const tp = findTarget(currentPrice, 'long', fvgs, liquidity, pd);
+          const tp = findTarget(currentPrice, 'long', fvgs, liquidity, pd, htfAnalysis);
           const rr = calcRR(currentPrice, sl, tp);
           if (sl < currentPrice && tp > currentPrice && rr >= 1.0) {
             signals.push({
@@ -952,9 +952,9 @@ const SMC = (function () {
       // 3. Bullish Liquidity Sweep
       const bullSweep = findRecentLiquiditySweep('long', liquidity, closedCandles);
       if (bullSweep) {
-        const confluence = scoreConfluence('long', { sweep: true, pd, session, liquidity, closedCandles, volData, secPatterns });
+        const confluence = scoreConfluence('long', { sweep: true, pd, session, liquidity, closedCandles, volData, secPatterns, htfAnalysis, currentPrice });
         const sl = bullSweep.extreme - Math.max(currentPrice - bullSweep.extreme, currentPrice * 0.001) * 0.15;
-        const tp = findTarget(currentPrice, 'long', fvgs, liquidity, pd);
+        const tp = findTarget(currentPrice, 'long', fvgs, liquidity, pd, htfAnalysis);
         const rr = calcRR(currentPrice, sl, tp);
         if (sl < currentPrice && tp > currentPrice && rr >= 1.0) {
           signals.push({
@@ -977,9 +977,9 @@ const SMC = (function () {
         .sort((a, b) => b.index - a.index)[0];
 
       if (lastBullBreak && lastBullBreak.index >= closedLen - 15 && pd && pd.position === 'discount') {
-        const confluence = scoreConfluence('long', { bosBreak: lastBullBreak, pd, session, liquidity, closedCandles, volData, secPatterns });
+        const confluence = scoreConfluence('long', { bosBreak: lastBullBreak, pd, session, liquidity, closedCandles, volData, secPatterns, htfAnalysis, currentPrice });
         const sl = findSwingLow(closedCandles, 12) - currentPrice * 0.001;
-        const tp = findTarget(currentPrice, 'long', fvgs, liquidity, pd);
+        const tp = findTarget(currentPrice, 'long', fvgs, liquidity, pd, htfAnalysis);
         const rr = calcRR(currentPrice, sl, tp);
         if (sl < currentPrice && tp > currentPrice && rr >= 1.0) {
           const breakLabel = lastBullBreak.type.includes('choch') ? 'CHoCH alcista confirmado' : 'BOS alcista';
@@ -996,6 +996,30 @@ const SMC = (function () {
           });
         }
       }
+
+      // 5. Deep Historical Macro Bullish POI Reaction (1D / 1W unmitigated OB Bull or FVG Bull when local 15m/1h lacks history)
+      const macroMapLong = getMacroMapContext(currentPrice, 'long', htfAnalysis);
+      if (macroMapLong && macroMapLong.supportingZone && signals.length === 0) {
+        const mz = macroMapLong.supportingZone;
+        const confluence = scoreConfluence('long', { pd, session, liquidity, closedCandles, volData, secPatterns, htfAnalysis, currentPrice });
+        const zoneSpan = Math.max(mz.top - mz.bottom, currentPrice * 0.004);
+        const sl = Math.min(mz.bottom - zoneSpan * 0.25, findSwingLow(closedCandles, 12) - currentPrice * 0.001);
+        const tp = findTarget(currentPrice, 'long', fvgs, liquidity, pd, htfAnalysis);
+        const rr = calcRR(currentPrice, sl, tp);
+        if (sl < currentPrice && tp > currentPrice && rr >= 1.1) {
+          signals.push({
+            type: 'long',
+            entry: currentPrice,
+            sl,
+            tp,
+            rr: rr.toFixed(2),
+            confidence: confluence.level,
+            reason: buildSignalReason('long', `${mz.tag} Macro ${mz.tf.toUpperCase()}`, mz, confluence, secPatterns),
+            time: currentCandle.time,
+            confluences: confluence.details
+          });
+        }
+      }
     }
 
     // ---- SHORT SIGNALS ----
@@ -1007,9 +1031,9 @@ const SMC = (function () {
         const isInside = currentPrice >= ob.bottom && currentPrice <= ob.top;
         const isNear = Math.abs(currentPrice - ob.top) <= proximityThreshold || Math.abs(ob.bottom - currentPrice) <= proximityThreshold;
         if (isInside || isNear) {
-          const confluence = scoreConfluence('short', { ob, pd, session, liquidity, closedCandles, volData, secPatterns });
+          const confluence = scoreConfluence('short', { ob, pd, session, liquidity, closedCandles, volData, secPatterns, htfAnalysis, currentPrice });
           const sl = ob.top + (ob.top - ob.bottom) * 0.3;
-          const tp = findTarget(currentPrice, 'short', fvgs, liquidity, pd);
+          const tp = findTarget(currentPrice, 'short', fvgs, liquidity, pd, htfAnalysis);
           const rr = calcRR(currentPrice, sl, tp);
           if (sl > currentPrice && tp < currentPrice && rr >= 1.0) {
             signals.push({
@@ -1032,9 +1056,9 @@ const SMC = (function () {
         const isInside = currentPrice >= fvg.bottom && currentPrice <= fvg.top;
         const isNear = Math.abs(currentPrice - fvg.top) <= proximityThreshold || Math.abs(fvg.bottom - currentPrice) <= proximityThreshold;
         if (isInside || isNear) {
-          const confluence = scoreConfluence('short', { fvg, pd, session, liquidity, closedCandles, volData, secPatterns });
+          const confluence = scoreConfluence('short', { fvg, pd, session, liquidity, closedCandles, volData, secPatterns, htfAnalysis, currentPrice });
           const sl = fvg.top + (fvg.top - fvg.bottom) * 0.5;
-          const tp = findTarget(currentPrice, 'short', fvgs, liquidity, pd);
+          const tp = findTarget(currentPrice, 'short', fvgs, liquidity, pd, htfAnalysis);
           const rr = calcRR(currentPrice, sl, tp);
           if (sl > currentPrice && tp < currentPrice && rr >= 1.0) {
             signals.push({
@@ -1055,9 +1079,9 @@ const SMC = (function () {
       // 3. Bearish Liquidity Sweep
       const bearSweep = findRecentLiquiditySweep('short', liquidity, closedCandles);
       if (bearSweep) {
-        const confluence = scoreConfluence('short', { sweep: true, pd, session, liquidity, closedCandles, volData, secPatterns });
+        const confluence = scoreConfluence('short', { sweep: true, pd, session, liquidity, closedCandles, volData, secPatterns, htfAnalysis, currentPrice });
         const sl = bearSweep.extreme + Math.max(bearSweep.extreme - currentPrice, currentPrice * 0.001) * 0.15;
-        const tp = findTarget(currentPrice, 'short', fvgs, liquidity, pd);
+        const tp = findTarget(currentPrice, 'short', fvgs, liquidity, pd, htfAnalysis);
         const rr = calcRR(currentPrice, sl, tp);
         if (sl > currentPrice && tp < currentPrice && rr >= 1.0) {
           signals.push({
@@ -1080,9 +1104,9 @@ const SMC = (function () {
         .sort((a, b) => b.index - a.index)[0];
 
       if (lastBearBreak && lastBearBreak.index >= closedLen - 15 && pd && pd.position === 'premium') {
-        const confluence = scoreConfluence('short', { bosBreak: lastBearBreak, pd, session, liquidity, closedCandles, volData, secPatterns });
+        const confluence = scoreConfluence('short', { bosBreak: lastBearBreak, pd, session, liquidity, closedCandles, volData, secPatterns, htfAnalysis, currentPrice });
         const sl = findSwingHigh(closedCandles, 12) + currentPrice * 0.001;
-        const tp = findTarget(currentPrice, 'short', fvgs, liquidity, pd);
+        const tp = findTarget(currentPrice, 'short', fvgs, liquidity, pd, htfAnalysis);
         const rr = calcRR(currentPrice, sl, tp);
         if (sl > currentPrice && tp < currentPrice && rr >= 1.0) {
           const breakLabel = lastBearBreak.type.includes('choch') ? 'CHoCH bajista confirmado' : 'BOS bajista';
@@ -1099,14 +1123,159 @@ const SMC = (function () {
           });
         }
       }
+
+      // 5. Deep Historical Macro Bearish POI Reaction (1D / 1W unmitigated OB Bear or FVG Bear)
+      const macroMapShort = getMacroMapContext(currentPrice, 'short', htfAnalysis);
+      if (macroMapShort && macroMapShort.supportingZone && signals.length === 0) {
+        const mz = macroMapShort.supportingZone;
+        const confluence = scoreConfluence('short', { pd, session, liquidity, closedCandles, volData, secPatterns, htfAnalysis, currentPrice });
+        const zoneSpan = Math.max(mz.top - mz.bottom, currentPrice * 0.004);
+        const sl = Math.max(mz.top + zoneSpan * 0.25, findSwingHigh(closedCandles, 12) + currentPrice * 0.001);
+        const tp = findTarget(currentPrice, 'short', fvgs, liquidity, pd, htfAnalysis);
+        const rr = calcRR(currentPrice, sl, tp);
+        if (sl > currentPrice && tp < currentPrice && rr >= 1.1) {
+          signals.push({
+            type: 'short',
+            entry: currentPrice,
+            sl,
+            tp,
+            rr: rr.toFixed(2),
+            confidence: confluence.level,
+            reason: buildSignalReason('short', `${mz.tag} Macro ${mz.tf.toUpperCase()}`, mz, confluence, secPatterns),
+            time: currentCandle.time,
+            confluences: confluence.details
+          });
+        }
+      }
     }
 
     return dedup(signals);
   }
 
+  // ===== MULTI-YEAR HISTORICAL MACRO INSTITUTIONAL MAP (1W + 1D + 4H) =====
+  /**
+   * Extracts all unmitigated multi-year Order Blocks, FVGs, and Liquidity Pools across 1W, 1D, and 4H
+   * so intraday signals (15m/5m/1m) never go blind when price breaks outside recent 1,000-bar ranges.
+   */
+  function buildMacroInstitutionalMap(candlesByTf) {
+    const zones = [];
+    const tfOrder = ['1w', '1d', '4h'];
+    for (const tf of tfOrder) {
+      const candles = candlesByTf && candlesByTf[tf];
+      if (!Array.isArray(candles) || candles.length < 30) continue;
+      const st = analyzeStructure(candles);
+      const obs = detectOrderBlocks(candles, st);
+      const fvgs = detectFVG(candles);
+      const liqs = detectLiquidity(candles, st);
+      const pd = calculatePremiumDiscount(candles, st);
+
+      for (const ob of obs) {
+        const isBull = ob.type === 'ob_bullish';
+        zones.push({
+          tf,
+          kind: 'ob',
+          key: isBull ? 'ob_bull' : 'ob_bear',
+          tag: isBull ? 'OB Bull' : 'OB Bear',
+          direction: isBull ? 'long' : 'short',
+          top: ob.top,
+          bottom: ob.bottom,
+          price: (ob.top + ob.bottom) / 2,
+          strength: ob.strength || 'moderate',
+          time: ob.startTime
+        });
+      }
+
+      for (const fvg of fvgs) {
+        const isBull = fvg.type === 'fvg_bullish';
+        zones.push({
+          tf,
+          kind: 'fvg',
+          key: isBull ? 'fvg_bull' : 'fvg_bear',
+          tag: isBull ? 'FVG Bull' : 'FVG Bear',
+          direction: isBull ? 'long' : 'short',
+          top: fvg.top,
+          bottom: fvg.bottom,
+          price: fvg.ce || (fvg.top + fvg.bottom) / 2,
+          strength: 'moderate',
+          time: fvg.endTime || fvg.startTime
+        });
+      }
+
+      for (const liq of liqs) {
+        const isHigh = liq.type && liq.type.includes('high');
+        zones.push({
+          tf,
+          kind: 'liq',
+          key: isHigh ? 'liq_high' : 'liq_low',
+          tag: isHigh ? 'LIQ High' : 'LIQ Low',
+          direction: isHigh ? 'short' : 'long',
+          top: liq.price,
+          bottom: liq.price,
+          price: liq.price,
+          strength: liq.type && liq.type.includes('equal') ? 'strong' : 'moderate',
+          time: liq.time
+        });
+      }
+    }
+
+    const cycle1w = candlesByTf && candlesByTf['1w'] && candlesByTf['1w'].length >= 20 ? candlesByTf['1w'] : null;
+    const cycle1d = candlesByTf && candlesByTf['1d'] && candlesByTf['1d'].length >= 50 ? candlesByTf['1d'] : null;
+    const refSeries = cycle1d || cycle1w || [];
+    let cycleHigh = null;
+    let cycleLow = null;
+    if (refSeries.length > 0) {
+      const lookSlice = refSeries.slice(-730); // 2-year macro dealing range
+      cycleHigh = Math.max(...lookSlice.map(c => c.high));
+      cycleLow = Math.min(...lookSlice.map(c => c.low));
+    }
+
+    return {
+      zones,
+      cycleHigh,
+      cycleLow,
+      cycleEquilibrium: cycleHigh && cycleLow ? (cycleHigh + cycleLow) / 2 : null,
+      counts: {
+        w1: (candlesByTf && candlesByTf['1w'] ? candlesByTf['1w'].length : 0),
+        d1: (candlesByTf && candlesByTf['1d'] ? candlesByTf['1d'].length : 0),
+        h4: (candlesByTf && candlesByTf['4h'] ? candlesByTf['4h'].length : 0)
+      }
+    };
+  }
+
+  function getMacroMapContext(currentPrice, direction, htfAnalysis) {
+    const macroMap = htfAnalysis && htfAnalysis.macroMap;
+    if (!macroMap || !Array.isArray(macroMap.zones) || !currentPrice) return null;
+    const tol = currentPrice * 0.0045; // 0.45% macro proximity tolerance
+
+    let supportingZone = null;
+    let opposingWall = null;
+
+    for (const z of macroMap.zones) {
+      if (z.kind === 'liq') continue;
+      // Prioritize 1W and 1D deep historical zones
+      const isMacroHTF = z.tf === '1w' || z.tf === '1d';
+      const insideOrNear = currentPrice >= z.bottom - tol && currentPrice <= z.top + tol;
+      if (!insideOrNear) continue;
+
+      if (z.direction === direction) {
+        if (!supportingZone || (isMacroHTF && supportingZone.tf === '4h')) {
+          supportingZone = z;
+        }
+      } else if (isMacroHTF) {
+        // Opposing 1D/1W institutional wall directly in front of entry (e.g. shorting right on top of a 1D/1W OB Bull)
+        const strictlyInside = currentPrice >= z.bottom - currentPrice * 0.0015 && currentPrice <= z.top + currentPrice * 0.0015;
+        if (strictlyInside && (!opposingWall || z.tf === '1w')) {
+          opposingWall = z;
+        }
+      }
+    }
+
+    return { supportingZone, opposingWall };
+  }
+
   // ===== CONFLUENCE SCORING =====
   function scoreConfluence(direction, opts) {
-    const { ob, fvg, sweep, bosBreak, pd, session, liquidity, closedCandles, volData, secPatterns } = opts;
+    const { ob, fvg, sweep, bosBreak, pd, session, liquidity, closedCandles, volData, secPatterns, htfAnalysis, currentPrice } = opts;
     let score = 0;
     const details = [
       `Tendencia ${direction === 'long' ? 'Alcista' : 'Bajista'}`,
@@ -1143,6 +1312,23 @@ const SMC = (function () {
       } else if (direction === 'short' && pd.position === 'premium') {
         score += 1;
         details.push('Zona premium');
+      }
+    }
+
+    // Deep Multi-Year Macro Institutional Context (1W / 1D / 4H)
+    const refP = currentPrice || (closedCandles && closedCandles.length > 0 ? closedCandles[closedCandles.length - 1].close : 0);
+    const macroCtx = getMacroMapContext(refP, direction, htfAnalysis);
+    if (macroCtx) {
+      if (macroCtx.supportingZone) {
+        const sz = macroCtx.supportingZone;
+        const pts = sz.tf === '1w' || sz.tf === '1d' ? 2 : 1;
+        score += pts;
+        details.push(`Apoyo Macro ${sz.tf.toUpperCase()}: ${sz.tag} ($${sz.bottom.toFixed(0)}-$${sz.top.toFixed(0)})`);
+      }
+      if (macroCtx.opposingWall) {
+        const ow = macroCtx.opposingWall;
+        score = Math.max(1, score - 1);
+        details.push(`⚠️ Cerca de muro ${ow.tf.toUpperCase()}: ${ow.tag} ($${ow.bottom.toFixed(0)}-$${ow.top.toFixed(0)})`);
       }
     }
 
@@ -1213,23 +1399,47 @@ const SMC = (function () {
     return reason;
   }
 
-  function findTarget(price, dir, fvgs, liquidity, pd) {
+  function findTarget(price, dir, fvgs, liquidity, pd, htfAnalysis) {
     const targets = [];
+    const macroZones = (htfAnalysis && htfAnalysis.macroMap && htfAnalysis.macroMap.zones) || [];
+
     if (dir === 'long') {
       (fvgs || []).filter(f => f.type === 'fvg_bearish' && f.bottom > price).forEach(f => targets.push(f.bottom));
       (liquidity || []).filter(l => l.type.includes('high') && l.price > price).forEach(l => targets.push(l.price));
       if (pd && pd.rangeHigh > price) targets.push(pd.rangeHigh);
-      targets.push(price * 1.01);
+
+      // Multi-Year Macro Targets above current price (when local 1,000-candle range has no levels above)
+      for (const mz of macroZones) {
+        if ((mz.key === 'liq_high' || mz.key === 'fvg_bear' || mz.key === 'ob_bear') && mz.bottom > price) {
+          targets.push(mz.bottom);
+        }
+      }
+      targets.sort((a, b) => a - b);
+      const min = price * 0.003;
+      const maxReasonable = price * 1.045; // Cap intraday/swing TP within 4.5% so R:R stays realistic
+      const valid = targets.filter(t => (t - price) >= min && t <= maxReasonable);
+      if (valid.length > 0) return valid[0];
+      const anyValid = targets.filter(t => (t - price) >= min);
+      return anyValid.length > 0 ? Math.min(anyValid[0], price * 1.03) : price * 1.01;
     } else {
       (fvgs || []).filter(f => f.type === 'fvg_bullish' && f.top < price).forEach(f => targets.push(f.top));
       (liquidity || []).filter(l => l.type.includes('low') && l.price < price).forEach(l => targets.push(l.price));
       if (pd && pd.rangeLow < price) targets.push(pd.rangeLow);
-      targets.push(price * 0.99);
+
+      // Multi-Year Macro Targets below current price (crucial when BTC drops below recent 1,000-bar lows!)
+      for (const mz of macroZones) {
+        if ((mz.key === 'liq_low' || mz.key === 'fvg_bull' || mz.key === 'ob_bull') && mz.top < price) {
+          targets.push(mz.top);
+        }
+      }
+      targets.sort((a, b) => b - a);
+      const min = price * 0.003;
+      const minReasonable = price * 0.955; // Cap intraday/swing TP within 4.5%
+      const valid = targets.filter(t => (price - t) >= min && t >= minReasonable);
+      if (valid.length > 0) return valid[0];
+      const anyValid = targets.filter(t => (price - t) >= min);
+      return anyValid.length > 0 ? Math.max(anyValid[0], price * 0.97) : price * 0.99;
     }
-    targets.sort((a, b) => (dir === 'long' ? a - b : b - a));
-    const min = price * 0.003;
-    const valid = targets.filter(t => Math.abs(t - price) >= min);
-    return valid.length > 0 ? valid[0] : targets[targets.length - 1];
   }
 
   function calcRR(entry, sl, tp) {
@@ -1729,7 +1939,7 @@ const SMC = (function () {
 
       if (gate.allowLong && ifvg.type === 'ifvg_bull' && currentPrice >= ifvg.bottom && currentPrice <= ifvg.top * 1.003) {
         const sl = ifvg.bottom - (ifvg.top - ifvg.bottom) * 0.5;
-        const tp = findTarget(currentPrice, 'long', fvgs, liquidity, pd);
+        const tp = findTarget(currentPrice, 'long', fvgs, liquidity, pd, htfAnalysis);
         const rr = calcRR(currentPrice, sl, tp);
         if (sl < currentPrice && tp > currentPrice && rr >= 1.0) {
           const sec = getSecondaryPatternConfluence(patterns, 'long');
@@ -1779,7 +1989,7 @@ const SMC = (function () {
 
       if (gate.allowShort && ifvg.type === 'ifvg_bear' && currentPrice <= ifvg.top && currentPrice >= ifvg.bottom * 0.997) {
         const sl = ifvg.top + (ifvg.top - ifvg.bottom) * 0.5;
-        const tp = findTarget(currentPrice, 'short', fvgs, liquidity, pd);
+        const tp = findTarget(currentPrice, 'short', fvgs, liquidity, pd, htfAnalysis);
         const rr = calcRR(currentPrice, sl, tp);
         if (sl > currentPrice && tp < currentPrice && rr >= 1.0) {
           const sec = getSecondaryPatternConfluence(patterns, 'short');
@@ -1864,6 +2074,8 @@ const SMC = (function () {
     detectFVG,
     detectLiquidity,
     calculatePremiumDiscount,
+    buildMacroInstitutionalMap,
+    getMacroMapContext,
     detectPatterns,
     getSecondaryPatternConfluence,
     getDirectionalGate,

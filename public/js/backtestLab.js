@@ -877,7 +877,7 @@
 
     const candidates = [];
 
-    const pushCandidate = (key, top, bottom, refPrice) => {
+    const pushCandidate = (key, top, bottom, refPrice, sourceTf = null) => {
       const meta = CHART_TAG_META[key];
       if (!meta) return;
       const hi = Math.max(top, bottom);
@@ -897,7 +897,9 @@
       const distPct = Number(((dist / currentPrice) * 100).toFixed(2));
       candidates.push({
         key,
-        tag: meta.tag,
+        tag: sourceTf ? `${meta.tag} (${sourceTf.toUpperCase()})` : meta.tag,
+        baseTag: meta.tag,
+        sourceTf,
         color: meta.color,
         direction: meta.direction,
         price: refPrice || (side === 'below' ? hi : side === 'above' ? lo : (hi + lo) / 2),
@@ -909,7 +911,7 @@
       });
     };
 
-    if (liveLevels && (liveLevels.obs || liveLevels.fvgs || liveLevels.liquidity || liveLevels.structure)) {
+    if (liveLevels && (liveLevels.obs || liveLevels.fvgs || liveLevels.liquidity || liveLevels.structure || liveLevels.macroZones)) {
       for (const ob of (liveLevels.obs || []).slice(-8)) {
         const key = ob.type === 'ob_bullish' ? 'ob_bull' : 'ob_bear';
         pushCandidate(key, ob.top, ob.bottom);
@@ -922,6 +924,13 @@
         const isHigh = liq.type && liq.type.includes('high');
         const key = isHigh ? 'liq_high' : 'liq_low';
         pushCandidate(key, liq.price, liq.price, liq.price);
+      }
+      // Inject deep Multi-Year Historical Macro Zones (1W / 1D / 4H) so when BTC drops below recent lows,
+      // the live radar NEVER goes empty and shows the real historical institutional levels below/above!
+      for (const mz of (liveLevels.macroZones || [])) {
+        if (mz && mz.key) {
+          pushCandidate(mz.key, mz.top, mz.bottom, mz.price, mz.tf);
+        }
       }
       const st = liveLevels.structure;
       if (st) {
@@ -1385,9 +1394,12 @@
    */
   function runSuite(candles, options = {}) {
     const timeframe = options.timeframe || '15m';
-    const closed = Array.isArray(candles) && candles.length > 0
+    const rawClosed = Array.isArray(candles) && candles.length > 0
       ? (candles[candles.length - 1].closed === false ? candles.slice(0, -1) : candles)
       : [];
+    // Keep statistical backtest strictly focused on the most recent 1,000 closed bars (current market regime)
+    // even when candleData holds 3,000+ historical candles for deep chart/macro context!
+    const closed = rawClosed.length > 1000 ? rawClosed.slice(-1000) : rawClosed;
 
     const cache = closed.length >= 120 ? precomputeBarStates(closed) : null;
 
