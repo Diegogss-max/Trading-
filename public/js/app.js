@@ -4,6 +4,8 @@
 
   let chart = null;
   let candleSeries = null;
+  let volumeSeries = null;
+  let _isHoveringCrosshair = false;
   let currentTimeframe = '15m';
   let candleData = {};
   let htfAnalysis = {};
@@ -32,6 +34,7 @@
     smcMarkers: false,
     orbRange: false,
     orbEvents: false,
+    volBars: localStorage.getItem('forbes_show_vol_bars') !== 'false',
     engineSmc: true,
     engineOrb: true
   };
@@ -348,6 +351,70 @@
     }
   }
 
+  function formatVolumeNumber(val) {
+    const n = Number(val) || 0;
+    if (n >= 1000000) return `${(n / 1000000).toFixed(2)}M`;
+    if (n >= 10000) return Math.round(n).toLocaleString('es-CL');
+    if (n >= 100) return n.toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    return n.toLocaleString('es-CL', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+  }
+
+  function formatCompactUsdt(usdtVal) {
+    const n = Number(usdtVal) || 0;
+    if (n <= 0) return '';
+    if (n >= 1e9) return `($${(n / 1e9).toFixed(2)}B)`;
+    if (n >= 1e6) return `($${(n / 1e6).toFixed(2)}M)`;
+    if (n >= 1e3) return `($${(n / 1e3).toFixed(0)}K)`;
+    return `($${Math.round(n)})`;
+  }
+
+  function mapCandleToVolumeBar(c) {
+    const isBull = c.close >= c.open;
+    return {
+      time: c.time,
+      value: Number(c.volume) || 0,
+      color: isBull ? 'rgba(38, 166, 154, 0.48)' : 'rgba(239, 83, 80, 0.48)'
+    };
+  }
+
+  function syncVolumeLegendVisibility() {
+    const legendEl = document.getElementById('chartVolumeLegend');
+    if (!legendEl) return;
+    const hide = !activeToggles.volBars || (typeof _activeAssetMode !== 'undefined' && _activeAssetMode === 'VOO');
+    legendEl.classList.toggle('is-hidden', hide);
+  }
+
+  function updateVolumeLegendReadout(c) {
+    if (!c) return;
+    const valEl = document.getElementById('chartVolumeValue');
+    const usdtEl = document.getElementById('chartVolumeUsdt');
+    if (!valEl) return;
+    const isBull = c.close >= c.open;
+    const vol = Number(c.volume) || 0;
+    const px = Number(c.refPrice !== undefined ? c.refPrice : c.close) || 0;
+    valEl.textContent = `${formatVolumeNumber(vol)} BTC`;
+    valEl.className = `vol-legend-val ${isBull ? 'bull' : 'bear'}`;
+    if (usdtEl) {
+      usdtEl.textContent = px > 0 ? formatCompactUsdt(vol * px) : '';
+    }
+  }
+
+  function setVolumeSeriesData(candles) {
+    if (!volumeSeries || !Array.isArray(candles)) return;
+    volumeSeries.setData(candles.map(mapCandleToVolumeBar));
+    if (candles.length > 0 && !_isHoveringCrosshair) {
+      updateVolumeLegendReadout(candles[candles.length - 1]);
+    }
+  }
+
+  function updateVolumeSeriesBar(candle) {
+    if (!volumeSeries || !candle) return;
+    volumeSeries.update(mapCandleToVolumeBar(candle));
+    if (!_isHoveringCrosshair) {
+      updateVolumeLegendReadout(candle);
+    }
+  }
+
   function createChart() {
     const container = document.getElementById('chartContainer');
     chart = LightweightCharts.createChart(container, {
@@ -355,7 +422,7 @@
       layout: { background: { type: 'solid', color: '#131722' }, textColor: '#d1d4dc' },
       grid: { vertLines: { color: '#1e222d' }, horzLines: { color: '#1e222d' } },
       crosshair: { mode: LightweightCharts.CrosshairMode.Normal, vertLine: { color: '#4c525e', width: 1, style: 2 }, horzLine: { color: '#4c525e', width: 1, style: 2 } },
-      rightPriceScale: { borderColor: '#2a2e39', scaleMargins: { top: 0.1, bottom: 0.1 } },
+      rightPriceScale: { borderColor: '#2a2e39', scaleMargins: { top: 0.08, bottom: activeToggles.volBars ? 0.22 : 0.1 } },
       localization: {
         timeFormatter: (time) => {
           return new Intl.DateTimeFormat('es-CL', {
@@ -384,6 +451,41 @@
       }
     });
     candleSeries = chart.addCandlestickSeries({ upColor: '#26a69a', downColor: '#ef5350', borderUpColor: '#26a69a', borderDownColor: '#ef5350', wickUpColor: '#26a69a', wickDownColor: '#ef5350' });
+    volumeSeries = chart.addHistogramSeries({
+      priceFormat: { type: 'volume' },
+      priceScaleId: 'volume_scale',
+      priceLineVisible: false,
+      lastValueVisible: false,
+      visible: activeToggles.volBars
+    });
+    chart.priceScale('volume_scale').applyOptions({
+      scaleMargins: { top: 0.81, bottom: 0 }
+    });
+    syncVolumeLegendVisibility();
+
+    chart.subscribeCrosshairMove((param) => {
+      if (!activeToggles.volBars || (typeof _activeAssetMode !== 'undefined' && _activeAssetMode === 'VOO')) return;
+      if (!param || !param.time || !param.point || param.point.x < 0 || param.point.y < 0) {
+        _isHoveringCrosshair = false;
+        const arr = candleData[currentTimeframe];
+        if (arr && arr.length > 0) updateVolumeLegendReadout(arr[arr.length - 1]);
+        return;
+      }
+      _isHoveringCrosshair = true;
+      const cData = param.seriesData && candleSeries ? param.seriesData.get(candleSeries) : null;
+      const vData = param.seriesData && volumeSeries ? param.seriesData.get(volumeSeries) : null;
+      if (vData && typeof vData.value === 'number') {
+        const isBull = cData ? cData.close >= cData.open : true;
+        const refClose = cData ? cData.close : 0;
+        updateVolumeLegendReadout({
+          volume: vData.value,
+          open: isBull ? 0 : 1,
+          close: isBull ? 1 : 0,
+          refPrice: refClose
+        });
+      }
+    });
+
     new ResizeObserver(() => {
       if (container.clientWidth > 0 && container.clientHeight > 0) {
         chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
@@ -408,6 +510,7 @@
           const updatedArr = candleData[tf];
           const prependedCount = updatedArr.length - prevLen;
           candleSeries.setData(updatedArr);
+          setVolumeSeriesData(updatedArr);
           if (prevRange && prependedCount > 0) {
             chart.timeScale().setVisibleLogicalRange({
               from: prevRange.from + prependedCount,
@@ -468,6 +571,7 @@
         const prependedCount = updatedArr.length - activeTfUpdated;
         const prevRange = chart.timeScale().getVisibleLogicalRange();
         candleSeries.setData(updatedArr);
+        setVolumeSeriesData(updatedArr);
         if (prevRange && prependedCount > 0) {
           chart.timeScale().setVisibleLogicalRange({
             from: prevRange.from + prependedCount,
@@ -684,6 +788,7 @@
     const candles = candleData[tf];
     if (!candles || candles.length === 0) return;
     candleSeries.setData(candles);
+    setVolumeSeriesData(candles);
     if (candles.length > 200) {
       chart.timeScale().setVisibleLogicalRange({
         from: Math.max(0, candles.length - 180),
@@ -823,6 +928,7 @@
 
         if (tf === currentTimeframe) {
         candleSeries.update(candle);
+        updateVolumeSeriesBar(candle);
         updatePriceDisplay(candle);
         drawMyTrades(candle.close);
         if (shouldRunAnalysis) {
@@ -944,6 +1050,7 @@
 
           if (fetchTf === currentTimeframe) {
             candleSeries.update(c);
+            updateVolumeSeriesBar(c);
             updatePriceDisplay(c);
             SignalTracker.updateWithPrice(c.close);
           }
@@ -2396,6 +2503,7 @@
         if (priceCluster) priceCluster.style.display = isVoo ? 'none' : 'inline-flex';
         if (tfSelector) tfSelector.style.display = isVoo ? 'none' : '';
         if (quickLayersBar) quickLayersBar.style.display = isVoo ? 'none' : 'flex';
+        syncVolumeLegendVisibility();
         if (testSigBtn) testSigBtn.style.display = isVoo ? 'none' : '';
         if (tickerBar) {
           if (isVoo) {
@@ -2656,6 +2764,28 @@
     syncMasterLayerUI();
 
     // Background Signal Engine Toggles (independent from visual clutter!)
+    const toggleVolBars = document.getElementById('toggle-vol-bars');
+    if (toggleVolBars) {
+      toggleVolBars.checked = !!activeToggles.volBars;
+      toggleVolBars.addEventListener('change', (e) => {
+        activeToggles.volBars = e.target.checked;
+        localStorage.setItem('forbes_show_vol_bars', activeToggles.volBars ? 'true' : 'false');
+        if (volumeSeries) {
+          volumeSeries.applyOptions({ visible: activeToggles.volBars });
+        }
+        if (chart) {
+          chart.priceScale('right').applyOptions({
+            scaleMargins: { top: 0.08, bottom: activeToggles.volBars ? 0.22 : 0.1 }
+          });
+        }
+        syncVolumeLegendVisibility();
+        const arr = candleData[currentTimeframe];
+        if (activeToggles.volBars && arr && arr.length > 0) {
+          updateVolumeLegendReadout(arr[arr.length - 1]);
+        }
+      });
+    }
+
     const toggleEngineSmc = document.getElementById('toggle-engine-smc');
     const toggleEngineOrb = document.getElementById('toggle-engine-orb');
     const toggleOrbStrictP1 = document.getElementById('toggle-orb-strict-p1');

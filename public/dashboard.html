@@ -9,19 +9,19 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>SMC Trading - BTC/USDT</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
-  <link rel="stylesheet" href="css/style.css?v=20261217c">
+  <link rel="stylesheet" href="css/style.css?v=20261217d">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700;800&family=Playfair+Display:wght@700;800;900&display=swap"
     rel="stylesheet">
   <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
   <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
-  <script src="js/smc.js?v=20261217c"></script>
-  <script src="js/orb.js?v=20261217c"></script>
-  <script src="js/simulator.js?v=20261217c"></script>
-  <script src="js/mytrades.js?v=20261217c"></script>
-  <script src="js/newsSentinel.js?v=20261217c"></script>
-  <script src="js/backtestLab.js?v=20261217c"></script>
+  <script src="js/smc.js?v=20261217d"></script>
+  <script src="js/orb.js?v=20261217d"></script>
+  <script src="js/simulator.js?v=20261217d"></script>
+  <script src="js/mytrades.js?v=20261217d"></script>
+  <script src="js/newsSentinel.js?v=20261217d"></script>
+  <script src="js/backtestLab.js?v=20261217d"></script>
 </head>
 
 <body>
@@ -248,6 +248,14 @@
             </div>
           </div>
         </div>
+
+        <!-- TradingView-style Volume Legend Badge (Bottom-Left above Volume Histogram) -->
+        <div class="chart-volume-legend" id="chartVolumeLegend" title="Volumen negociado en la vela (BTC y equivalente USDT). Pasa el cursor sobre cualquier vela para inspeccionar su volumen.">
+          <span class="vol-legend-label">Volumen</span>
+          <span class="vol-legend-val" id="chartVolumeValue">--</span>
+          <span class="vol-legend-usdt" id="chartVolumeUsdt"></span>
+        </div>
+
         <div class="chart-container" id="chartContainer" style="flex: 1; height: 100%;"></div>
         <div class="chart-container" id="vooChartContainer" style="display: none; flex: 1; height: 100%;">
           <div id="tradingview_voo" style="height: 100%; width: 100%;"></div>
@@ -632,6 +640,14 @@
                 <label class="toggle-control orb-toggle">
                   <input type="checkbox" id="toggle-orb-events">
                   <span>Ruptura 5m / 1m</span>
+                </label>
+              </div>
+
+              <div class="layer-group-label" style="margin-top:14px;">Indicadores de Flujo en Gráfico</div>
+              <div class="control-toggles">
+                <label class="toggle-control">
+                  <input type="checkbox" id="toggle-vol-bars" checked>
+                  <span>Barras de Volumen</span>
                 </label>
               </div>
 
@@ -1170,8 +1186,8 @@
     </div>
   </div>
 
-  <script src="js/telegram.js?v=20261217c"></script>
-  <script src="js/app.js?v=20261217c"></script>
+  <script src="js/telegram.js?v=20261217d"></script>
+  <script src="js/app.js?v=20261217d"></script>
 </body>
 
 </html>
