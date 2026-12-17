@@ -949,23 +949,61 @@
     };
 
     if (liveLevels && (liveLevels.obs || liveLevels.fvgs || liveLevels.liquidity || liveLevels.structure || liveLevels.macroZones)) {
+      const recentCandles = Array.isArray(liveLevels.recentCandles) ? liveLevels.recentCandles : [];
+      const isZoneMitigatedOrBrokenAfter = (kind, key, top, bottom, sinceTime) => {
+        const hi = Math.max(top, bottom);
+        const lo = Math.min(top, bottom);
+        const ce = (hi + lo) / 2;
+        if (kind === 'fvg') {
+          if (key === 'fvg_bear' && currentPrice >= ce) return true;
+          if (key === 'fvg_bull' && currentPrice <= ce) return true;
+        } else if (kind === 'liq') {
+          if (key === 'liq_high' && currentPrice > hi) return true;
+          if (key === 'liq_low' && currentPrice < lo) return true;
+        } else if (kind === 'ob') {
+          if (key === 'ob_bear' && currentPrice > hi) return true;
+          if (key === 'ob_bull' && currentPrice < lo) return true;
+        }
+        if (recentCandles.length > 0 && sinceTime) {
+          for (let i = recentCandles.length - 1; i >= 0; i--) {
+            const rc = recentCandles[i];
+            if (rc.time <= sinceTime) break;
+            if (kind === 'fvg') {
+              if (key === 'fvg_bear' && rc.high >= ce) return true;
+              if (key === 'fvg_bull' && rc.low <= ce) return true;
+            } else if (kind === 'liq') {
+              if (key === 'liq_high' && rc.high > hi) return true;
+              if (key === 'liq_low' && rc.low < lo) return true;
+            } else if (kind === 'ob') {
+              if (key === 'ob_bear' && rc.close > hi && rc.closed !== false) return true;
+              if (key === 'ob_bull' && rc.close < lo && rc.closed !== false) return true;
+            }
+          }
+        }
+        return false;
+      };
+
       for (const ob of (liveLevels.obs || []).slice(-8)) {
         const key = ob.type === 'ob_bullish' ? 'ob_bull' : 'ob_bear';
+        if (isZoneMitigatedOrBrokenAfter('ob', key, ob.top, ob.bottom, ob.startTime)) continue;
         pushCandidate(key, ob.top, ob.bottom);
       }
       for (const fvg of (liveLevels.fvgs || []).slice(-8)) {
         const key = fvg.type === 'fvg_bullish' ? 'fvg_bull' : 'fvg_bear';
+        if (isZoneMitigatedOrBrokenAfter('fvg', key, fvg.top, fvg.bottom, fvg.endTime || fvg.startTime)) continue;
         pushCandidate(key, fvg.top, fvg.bottom);
       }
       for (const liq of (liveLevels.liquidity || []).slice(-10)) {
         const isHigh = liq.type && liq.type.includes('high');
         const key = isHigh ? 'liq_high' : 'liq_low';
+        if (isZoneMitigatedOrBrokenAfter('liq', key, liq.price, liq.price, liq.time)) continue;
         pushCandidate(key, liq.price, liq.price, liq.price);
       }
-      // Inject deep Multi-Year Historical Macro Zones (1W / 1D / 4H) so when BTC drops below recent lows,
-      // the live radar NEVER goes empty and shows the real historical institutional levels below/above!
+      // Inject deep Multi-Year Historical Macro Zones (1W / 1D / 4H) ONLY after filtering out any macro zones
+      // already mitigated or swept by recent intraday candles before the 4H/1D bar closes!
       for (const mz of (liveLevels.macroZones || [])) {
         if (mz && mz.key) {
+          if (isZoneMitigatedOrBrokenAfter(mz.kind || 'fvg', mz.key, mz.top, mz.bottom, mz.time)) continue;
           pushCandidate(mz.key, mz.top, mz.bottom, mz.price, mz.tf);
         }
       }
@@ -1031,8 +1069,18 @@
 
     const byKey = {};
     for (const c of candidates) {
-      if (!byKey[c.key] || c.dist < byKey[c.key].dist) {
+      const existing = byKey[c.key];
+      if (!existing) {
         byKey[c.key] = c;
+      } else {
+        // Prefer same-timeframe chart levels over distant Macro HTF fallback zones unless the Macro zone is actually closer
+        const existingIsLocal = !existing.sourceTf;
+        const candIsLocal = !c.sourceTf;
+        if (candIsLocal && !existingIsLocal) {
+          byKey[c.key] = c;
+        } else if (candIsLocal === existingIsLocal && c.dist < existing.dist) {
+          byKey[c.key] = c;
+        }
       }
     }
 

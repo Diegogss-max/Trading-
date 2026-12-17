@@ -8,7 +8,7 @@
   let candleData = {};
   let htfAnalysis = {};
   let binanceWs = null;
-  let drawnObjects = { obs: [], fvgs: [], liquidity: [], pd: [], bos: [], choch: [], kz: [], orbRanges: [], orbSignals: [] };
+  let drawnObjects = { obs: [], fvgs: [], liquidity: [], pd: [], bos: [], choch: [], kz: [], orbRanges: [], orbSignals: [], smcSignals: [] };
   // Persistent PriceLine Map for active user trades (tradeId -> { entryLine, tpLine, slLine })
   // Kept completely separate from drawnObjects so SMC/ORB redraws NEVER wipe or flicker active trade lines!
   const activeTradePriceLines = new Map();
@@ -1174,7 +1174,8 @@
     // Keep live SMC levels cached per timeframe (enriched with deep Multi-Year Macro Zones from 1W/1D/4H)
     // and dynamically update the Analysis tab's "Ahead Radar" & trigger ranking in real time
     const macroZones = (htfAnalysis && htfAnalysis.macroMap && htfAnalysis.macroMap.zones) || [];
-    _liveLevelsByTf[tf] = { structure, obs, fvgs, liquidity, pd, volume, macroZones };
+    const recentIntraday = (candleData['1m'] && candleData['1m'].length > 0 ? candleData['1m'].slice(-180) : candles.slice(-80));
+    _liveLevelsByTf[tf] = { structure, obs, fvgs, liquidity, pd, volume, macroZones, recentCandles: recentIntraday };
     if (_lastBacktestReport && _lastBacktestReport.timeframe === tf && candles.length > 0) {
       refreshLiveAnalysisAheadRadar(candles[candles.length - 1].close);
     }
@@ -1410,18 +1411,82 @@
       drawnObjects.pd.push(candleSeries.createPriceLine({ price: pd.rangeLow, color: '#26a69a', lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: '▼ DISCOUNT' }));
     }
 
-    // SMC SIGNALS - Entry, SL, TP on chart (only if SMC engine AND visual chart signals toggle are enabled)
-    if (activeToggles.engineSmc && activeToggles.smcMarkers) {
-      for (const s of signals.slice(-3)) {
+    // CHART SIGNALS OVERLAY ("Señales Gráfico"):
+    // Draws active tracked signals from SignalTracker (plus any live SMC setups & recent history on this timeframe)
+    // with entry arrows + bounded Entry / SL / TP lines so toggling "Señales Gráfico" gives immediate visual feedback!
+    if (activeToggles.smcMarkers) {
+      const trackedActive = (typeof SignalTracker !== 'undefined' && SignalTracker.getActive)
+        ? SignalTracker.getActive().filter(s => activeToggles.engineSmc || (s.strategy || 'SMC').toUpperCase() !== 'SMC')
+        : [];
+      const trackedRecent = (typeof SignalTracker !== 'undefined' && SignalTracker.getHistory)
+        ? SignalTracker.getHistory(6).filter(s =>
+            !s.isDemo &&
+            (s.timeframe === currentTimeframe || (s.strategy || '').toUpperCase() === 'ORB') &&
+            (s.closedAt && Date.now() - s.closedAt < 3 * 60 * 60 * 1000)
+          )
+        : [];
+
+      const displaySigs = [];
+      const seenSigKeys = new Set();
+      const addCandidateSig = (sig, isHistorical = false) => {
+        if (!sig || !sig.entry) return;
+        const strat = (sig.strategy || 'SMC').toUpperCase();
+        if (strat === 'SMC' && !activeToggles.engineSmc) return;
+        if (strat === 'ORB' && !activeToggles.engineOrb) return;
+        const effEntry = Number(sig.refined && sig.refined.entry ? sig.refined.entry : sig.entry);
+        const key = `${strat}:${sig.type}:${Math.round(effEntry)}`;
+        if (seenSigKeys.has(key)) return;
+        seenSigKeys.add(key);
+        displaySigs.push({ sig, effEntry, strat, isHistorical });
+      };
+
+      for (const s of trackedActive) addCandidateSig(s, false);
+      if (activeToggles.engineSmc) {
+        for (const s of (signals || []).slice(-3)) addCandidateSig(s, false);
+      }
+      if (displaySigs.length === 0) {
+        for (const s of trackedRecent.slice(0, 2)) addCandidateSig(s, true);
+      }
+
+      for (const { sig: s, effEntry, strat, isHistorical } of displaySigs.slice(0, 4)) {
+        const isLong = s.type === 'long';
+        const rawTime = s.time || Math.floor((s.createdAt || Date.now()) / 1000);
+        const snappedTime = (typeof ORB !== 'undefined' && ORB.snapTimeToCandles)
+          ? (ORB.snapTimeToCandles(rawTime, candles, 86400 * 3) || lastCandleTime)
+          : lastCandleTime;
+        const statusSuffix = isHistorical
+          ? (s.status === 'hit_tp' ? ' (TP ✓)' : s.status === 'hit_sl' ? ' (SL ✗)' : ' (Hist)')
+          : '';
+
         smcMarkers.push({
-          time: s.time,
-          position: s.type === 'long' ? 'belowBar' : 'aboveBar',
-          color: s.type === 'long' ? '#00e676' : '#ff1744',
-          shape: s.type === 'long' ? 'arrowUp' : 'arrowDown',
-          text: s.type === 'long' ? '▲ SMC LONG' : '▼ SMC SHORT'
+          time: snappedTime,
+          position: isLong ? 'belowBar' : 'aboveBar',
+          color: isHistorical ? (s.status === 'hit_tp' ? '#00e676' : '#ffd740') : (isLong ? '#00e676' : '#ff1744'),
+          shape: isLong ? 'arrowUp' : 'arrowDown',
+          text: `${isLong ? '▲' : '▼'} ${strat} ${isLong ? 'LONG' : 'SHORT'}${statusSuffix}`
         });
-        if (s.sl) drawnObjects.obs.push(candleSeries.createPriceLine({ price: s.sl, color: '#ff1744', lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: '✗ SMC SL' }));
-        if (s.tp) drawnObjects.obs.push(candleSeries.createPriceLine({ price: s.tp, color: '#00e676', lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: '✓ SMC TP' }));
+
+        if (!isHistorical) {
+          const lineStart = snappedTime < lastCandleTime
+            ? snappedTime
+            : candles[Math.max(0, candles.length - 12)].time;
+          if (lineStart < lastCandleTime) {
+            const eLine = drawBoundedLine(lineStart, lastCandleTime, effEntry, '#58a6ff', 2, 0, `🎯 ${strat} Entrada`, true);
+            if (eLine) drawnObjects.smcSignals.push(eLine);
+            if (s.sl) {
+              const slLine = drawBoundedLine(lineStart, lastCandleTime, Number(s.sl), '#ff1744', 1, 2, `✗ ${strat} SL`, true);
+              if (slLine) drawnObjects.smcSignals.push(slLine);
+            }
+            if (s.tp) {
+              const tpLine = drawBoundedLine(lineStart, lastCandleTime, Number(s.tp), '#00e676', 1, 2, `✓ ${strat} TP`, true);
+              if (tpLine) drawnObjects.smcSignals.push(tpLine);
+            }
+          } else {
+            drawnObjects.smcSignals.push(candleSeries.createPriceLine({ price: effEntry, color: '#58a6ff', lineWidth: 2, lineStyle: 0, axisLabelVisible: true, title: `🎯 ${strat} Entrada` }));
+            if (s.sl) drawnObjects.smcSignals.push(candleSeries.createPriceLine({ price: Number(s.sl), color: '#ff1744', lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: `✗ ${strat} SL` }));
+            if (s.tp) drawnObjects.smcSignals.push(candleSeries.createPriceLine({ price: Number(s.tp), color: '#00e676', lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: `✓ ${strat} TP` }));
+          }
+        }
       }
     }
 
@@ -1593,7 +1658,7 @@
         }
       }
     }
-    drawnObjects = { obs: [], fvgs: [], liquidity: [], pd: [], bos: [], choch: [], kz: [], orbRanges: [], orbSignals: [] };
+    drawnObjects = { obs: [], fvgs: [], liquidity: [], pd: [], bos: [], choch: [], kz: [], orbRanges: [], orbSignals: [], smcSignals: [] };
   }
 
   function updateORBPanel(orbResult) {
@@ -2885,6 +2950,7 @@
     if (typeof SignalTracker !== 'undefined' && SignalTracker.removeSignal) {
       SignalTracker.removeSignal(signalId, { rememberDismiss: true });
       renderTracker({ forceFull: true });
+      if (activeToggles.smcMarkers) runAnalysis(currentTimeframe);
     }
   };
   window.dismissDemoSignal = window.dismissSignal;
@@ -3011,6 +3077,7 @@
       added.isDemo = true;
       SignalTracker.updateWithPrice(refPrice);
       renderTracker();
+      if (activeToggles.smcMarkers) runAnalysis(currentTimeframe);
       playSignalSound('high');
       if (window.TelegramNotifier) {
         window.TelegramNotifier.notifySignals([added], refPrice);
@@ -3868,12 +3935,16 @@
 
   function buildLiveLevelsForTf(targetTf) {
     const macroZones = (htfAnalysis && htfAnalysis.macroMap && htfAnalysis.macroMap.zones) || [];
+    const cArr = candleData[targetTf] || [];
+    const recentIntraday = (candleData['1m'] && candleData['1m'].length > 0)
+      ? candleData['1m'].slice(-180)
+      : cArr.slice(-80);
     if (_liveLevelsByTf[targetTf]) {
       _liveLevelsByTf[targetTf].macroZones = macroZones;
+      _liveLevelsByTf[targetTf].recentCandles = recentIntraday;
       return _liveLevelsByTf[targetTf];
     }
-    const cArr = candleData[targetTf];
-    if (!cArr || cArr.length < 50 || typeof SMC === 'undefined') return { macroZones };
+    if (!cArr || cArr.length < 50 || typeof SMC === 'undefined') return { macroZones, recentCandles: recentIntraday };
     const st = SMC.analyzeStructure(cArr);
     const lvls = {
       structure: st,
@@ -3882,7 +3953,8 @@
       liquidity: SMC.detectLiquidity(cArr, st),
       pd: SMC.calculatePremiumDiscount(cArr, st),
       volume: SMC.analyzeVolume(cArr),
-      macroZones
+      macroZones,
+      recentCandles: recentIntraday
     };
     _liveLevelsByTf[targetTf] = lvls;
     return lvls;
@@ -4323,15 +4395,18 @@
 
       let liveAheadPill = '';
       if (tr.liveLevel) {
+        const tfOrigin = tr.liveLevel.sourceTf ? ` · Macro ${tr.liveLevel.sourceTf.toUpperCase()}` : '';
         if (tr.liveLevel.side === 'inside') {
-          liveAheadPill = `<span class="lab-trigger-live-pill inside">⚡ ACTIVO AHORA</span>`;
+          liveAheadPill = `<span class="lab-trigger-live-pill inside">⚡ ACTIVO AHORA${tfOrigin}</span>`;
         } else if (tr.isPrimaryAhead) {
-          liveAheadPill = `<span class="lab-trigger-live-pill primary">${tr.liveLevel.side === 'above' ? '↑' : '↓'} MÁS CERCANO (${tr.liveLevel.distPct}%)</span>`;
+          liveAheadPill = `<span class="lab-trigger-live-pill primary">${tr.liveLevel.side === 'above' ? '↑' : '↓'} MÁS CERCANO (${tr.liveLevel.distPct}%${tfOrigin})</span>`;
         } else if (tr.isImmediateAhead) {
-          liveAheadPill = `<span class="lab-trigger-live-pill ahead">${tr.liveLevel.side === 'above' ? '↑ Arriba' : '↓ Abajo'} (${tr.liveLevel.distPct}%)</span>`;
+          liveAheadPill = `<span class="lab-trigger-live-pill ahead">${tr.liveLevel.side === 'above' ? '↑ Arriba' : '↓ Abajo'} (${tr.liveLevel.distPct}%${tfOrigin})</span>`;
         } else {
-          liveAheadPill = `<span class="lab-trigger-live-pill subtle">${tr.liveLevel.side === 'above' ? '↑' : '↓'} ${tr.liveLevel.distPct}%</span>`;
+          liveAheadPill = `<span class="lab-trigger-live-pill subtle">${tr.liveLevel.side === 'above' ? '↑' : '↓'} ${tr.liveLevel.distPct}%${tfOrigin}</span>`;
         }
+      } else {
+        liveAheadPill = `<span class="lab-trigger-live-pill subtle" style="opacity:0.55;">Mitigado en vivo</span>`;
       }
 
       return `
@@ -4363,12 +4438,13 @@
         ? '🟡 Rentable con confirmación'
         : '🔴 Falla frecuente — Exigir más confluencia';
 
-      let liveAheadTxt = '<span style="color:var(--text-muted);font-size:11px;">Sin nivel activo cerca</span>';
+      let liveAheadTxt = '<span style="color:var(--text-muted);font-size:11px;">Mitigado / Sin nivel activo</span>';
       if (tr.liveLevel) {
+        const tfOrigin = tr.liveLevel.sourceTf ? ` · Macro ${tr.liveLevel.sourceTf.toUpperCase()}` : '';
         if (tr.liveLevel.side === 'inside') {
-          liveAheadTxt = `<span class="lab-trigger-live-pill inside">⚡ EN ZONA ($${fp(tr.liveLevel.price)})</span>`;
+          liveAheadTxt = `<span class="lab-trigger-live-pill inside">⚡ EN ZONA ($${fp(tr.liveLevel.price)}${tfOrigin})</span>`;
         } else {
-          liveAheadTxt = `<span class="lab-trigger-live-pill ${tr.isImmediateAhead ? 'ahead' : 'subtle'}">${tr.liveLevel.side === 'above' ? '↑ Arriba' : '↓ Abajo'} a ${tr.liveLevel.distPct}% ($${fp(tr.liveLevel.price)})</span>`;
+          liveAheadTxt = `<span class="lab-trigger-live-pill ${tr.isImmediateAhead ? 'ahead' : 'subtle'}">${tr.liveLevel.side === 'above' ? '↑ Arriba' : '↓ Abajo'} a ${tr.liveLevel.distPct}% ($${fp(tr.liveLevel.price)}${tfOrigin})</span>`;
         }
       }
 
