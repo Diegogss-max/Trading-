@@ -1100,13 +1100,21 @@
     }
 
     const now = Date.now();
-    const currentBtcPrice = candles.length > 0 ? candles[candles.length - 1].close : 0;
+    const currentBtcPrice = (candleData['1m'] && candleData['1m'].length > 0)
+      ? candleData['1m'][candleData['1m'].length - 1].close
+      : (candles.length > 0 ? candles[candles.length - 1].close : 0);
+
+    // First synchronize existing tracked signals against live price BEFORE adding new ones
+    // so stale/resolved setups never fire sound + Telegram and vanish on the next tick!
+    if (currentBtcPrice > 0 && SignalTracker.updateWithPrice(currentBtcPrice) && !backgroundOnly) {
+      renderTracker();
+    }
 
     // 1. Track new SMC / ICT signals (only when SMC engine toggle is active)
     if (activeToggles.engineSmc && finalSmcSignals.length > 0 && now - lastSignalTime > 30000) {
       const newlyAddedSmc = [];
       for (const s of finalSmcSignals) {
-        const added = SignalTracker.addSignal({ ...s, strategy: 'SMC', timeframe: tf });
+        const added = SignalTracker.addSignal({ ...s, strategy: 'SMC', timeframe: tf }, currentBtcPrice);
         if (added) newlyAddedSmc.push(added);
       }
       if (newlyAddedSmc.length > 0) {
@@ -1119,7 +1127,7 @@
     if (activeToggles.engineOrb && finalOrbSignals.length > 0 && now - lastOrbSignalTime > 15000) {
       const newlyAddedOrb = [];
       for (const orbSig of finalOrbSignals) {
-        const added = SignalTracker.addSignal({ ...orbSig, strategy: 'ORB' });
+        const added = SignalTracker.addSignal({ ...orbSig, strategy: 'ORB' }, currentBtcPrice);
         if (added) newlyAddedOrb.push(added);
       }
       if (newlyAddedOrb.length > 0) {
@@ -1129,6 +1137,11 @@
     }
 
     if (backgroundOnly) return;
+
+    // Ensure active tracked signals are always rendered cleanly on screen
+    if (SignalTracker.getActive().length > 0) {
+      renderTracker();
+    }
 
     // Show status message when no tracked signals are active
     if (SignalTracker.getActive().length === 0) {
@@ -1488,9 +1501,11 @@
             orbMarkers.push({
               time: entSnap,
               position: isLong ? 'belowBar' : 'aboveBar',
-              color: isLong ? '#18ffff' : '#ff80ab',
-              shape: isLong ? 'arrowUp' : 'arrowDown',
-              text: `🎯 ORB 1m ${isLong ? 'LONG' : 'SHORT'} [${p1Badge}]`
+              color: ent.invalidated ? '#ffd740' : (isLong ? '#18ffff' : '#ff80ab'),
+              shape: ent.invalidated ? 'circle' : (isLong ? 'arrowUp' : 'arrowDown'),
+              text: ent.invalidated
+                ? `✖ ORB 1m Fake`
+                : `🎯 ORB 1m ${isLong ? 'LONG' : 'SHORT'} [${p1Badge}]`
             });
           }
         }

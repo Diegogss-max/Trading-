@@ -833,13 +833,85 @@ const SMC = (function () {
     }
 
     if (htfBias === 'neutral') return tfTrend;
-    if (tfTrend === 'neutral' || tfTrend === htfBias) return htfBias;
-    if (t4h === t1d && t4h !== 'neutral') return htfBias;
+    if (tfTrend === htfBias) return htfBias;
+    if (tfTrend === 'neutral') return htfBias;
 
+    // Crucial Multi-Timeframe Rule: if the current timeframe (e.g. 15m) is actively trending OPPOSITE
+    // to Macro HTF (4H/1D), NEVER force counter-current-trend signals — wait until current TF aligns!
     return 'neutral';
   }
 
-  function getDirectionalGate(candles, structure, htfTrend, volume, htfAnalysis) {
+  /**
+   * Evaluates whether Lower Timeframes (LTF: 5m / 1m) accompany the Macro + Current TF direction.
+   * Prevents stepping in front of an opposing LTF impulse while rewarding full MTF+LTF alignment.
+   */
+  function evaluateLTFAlignment(ltfCandles, direction) {
+    if (!Array.isArray(ltfCandles) || ltfCandles.length < 30) {
+      return { status: 'neutral', trend: 'neutral', emaAligned: true, volBias: 'neutral', summary: 'LTF sin datos suficientes' };
+    }
+    const slice = ltfCandles.slice(-160);
+    const closed = getClosedCandles(slice);
+    if (closed.length < 25) {
+      return { status: 'neutral', trend: 'neutral', emaAligned: true, volBias: 'neutral', summary: 'LTF en formación' };
+    }
+
+    const st = analyzeStructure(slice);
+    const vol = analyzeVolume(slice);
+    const ema20 = calculateEMA(closed, 20);
+    const ema50 = calculateEMA(closed, Math.min(50, closed.length));
+    const lastClose = closed[closed.length - 1].close;
+    const targetBias = direction === 'long' ? 'bullish' : 'bearish';
+    const oppBias = direction === 'long' ? 'bearish' : 'bullish';
+
+    const ltfTrend = st.currentTrend !== 'neutral' ? st.currentTrend : st.trend;
+    const volBias = (vol && vol.pressure && vol.pressure.bias) || 'neutral';
+    const ema20Aligned = ema20 === null ? true : (direction === 'long' ? lastClose >= ema20 : lastClose <= ema20);
+    const ema20Opposed = ema20 === null ? false : (direction === 'long' ? lastClose < ema20 * 0.999 : lastClose > ema20 * 1.001);
+    const ema50Opposed = ema50 === null ? false : (direction === 'long' ? lastClose < ema50 * 0.9985 : lastClose > ema50 * 1.0015);
+
+    // Recent 4-bar directional momentum check (detects sharp V-bounces or dumps against the setup)
+    const recent4 = closed.slice(-4);
+    const netMove4 = recent4.length >= 2 ? lastClose - recent4[0].open : 0;
+    const avgR = getAvgRange(closed, closed.length, 20);
+    const sharpOpposingImpulse = direction === 'long'
+      ? netMove4 < -avgR * 1.8
+      : netMove4 > avgR * 1.8;
+
+    // Opposed if LTF structure is against us AND price is on the wrong side of EMA20/50, OR a sharp opposing LTF impulse is underway
+    if (
+      (ltfTrend === oppBias && (ema20Opposed || volBias === oppBias)) ||
+      (ema20Opposed && ema50Opposed && volBias === oppBias) ||
+      sharpOpposingImpulse
+    ) {
+      return {
+        status: 'counter',
+        trend: ltfTrend,
+        emaAligned: false,
+        volBias,
+        summary: `Tendencia LTF en contra (${ltfTrend === 'bullish' ? 'Alcista' : ltfTrend === 'bearish' ? 'Bajista' : 'Impulso contrario'})`
+      };
+    }
+
+    if (ltfTrend === targetBias && (ema20Aligned || volBias === targetBias)) {
+      return {
+        status: 'aligned',
+        trend: ltfTrend,
+        emaAligned: ema20Aligned,
+        volBias,
+        summary: `Tendencia LTF acompañando (${targetBias === 'bullish' ? 'Alcista' : 'Bajista'})`
+      };
+    }
+
+    return {
+      status: 'neutral',
+      trend: ltfTrend,
+      emaAligned: ema20Aligned,
+      volBias,
+      summary: 'LTF en transición / consolidación en zona'
+    };
+  }
+
+    function getDirectionalGate(candles, structure, htfTrend, volume, htfAnalysis) {
     const volData = volume || analyzeVolume(candles);
     const volumeBias = volData
       ? (volData.predominantBias ||
@@ -851,6 +923,7 @@ const SMC = (function () {
            : 'neutral'))
       : 'neutral';
 
+    const tfTrend = (structure && structure.trend) || 'neutral';
     const primaryTrend = resolvePrimaryTrend(structure, htfTrend, htfAnalysis);
 
     // Mandatory Hard Filters:
@@ -860,7 +933,11 @@ const SMC = (function () {
 
     let blockReason = null;
     if (!allowLong && !allowShort) {
-      if (primaryTrend === 'neutral' || volumeBias === 'neutral') {
+      const t4h = htfAnalysis && htfAnalysis['4h'] && htfAnalysis['4h'].structure ? htfAnalysis['4h'].structure.trend : 'neutral';
+      const t1d = htfAnalysis && htfAnalysis['1d'] && htfAnalysis['1d'].structure ? htfAnalysis['1d'].structure.trend : 'neutral';
+      if (tfTrend !== 'neutral' && ((t4h !== 'neutral' && tfTrend !== t4h) || (t1d !== 'neutral' && tfTrend !== t1d))) {
+        blockReason = `Filtro Multi-TF: Tendencia actual (${tfTrend === 'bullish' ? 'Alcista' : 'Bajista'}) aún no acompaña a Macro 4H/1D.`;
+      } else if (primaryTrend === 'neutral' || volumeBias === 'neutral') {
         blockReason = `Filtro Prioritario: Esperando definición de Tendencia (${primaryTrend}) y Volumen Predominante (${volumeBias}).`;
       } else {
         blockReason = `Filtro Prioritario: Conflicto entre Tendencia Principal (${primaryTrend === 'bullish' ? 'Alcista' : 'Bajista'}) y Volumen Predominante (${volumeBias === 'bullish' ? 'Comprador' : 'Vendedor'}).`;
@@ -869,6 +946,7 @@ const SMC = (function () {
 
     return {
       primaryTrend,
+      currentTrend: tfTrend,
       volumeBias,
       allowLong,
       allowShort,
@@ -1832,6 +1910,25 @@ const SMC = (function () {
       };
     }
 
+    // Lower Timeframe (LTF: 5m/1m) Accompaniment Gate:
+    // Even when Macro P1 + Current TF are aligned, block entries if LTF is actively moving against the trade!
+    const targetDir = gate.allowLong ? 'long' : 'short';
+    const ltfCheck = evaluateLTFAlignment(ltfCandles, targetDir);
+    if (ltfCheck.status === 'counter') {
+      return {
+        signals: [],
+        outsideKZ: false,
+        filterBlocked: true,
+        filterReason: `Filtro Multi-TF: ${ltfCheck.summary} — esperando que baja temporalidad acompañe a P1 Macro.`,
+        gate,
+        ltfCheck,
+        patterns,
+        killzoneStatus: ictKZ.killzone,
+        midnightOpen,
+        dailyBias
+      };
+    }
+
     const baseSignals = generateSignals(candles, structure, obs, fvgs, liquidity, pd, htfTrend, volData, htfAnalysis, patterns);
     const allFVGs = detectAllFVGs(candles);
     const ifvgs = detectIFVG(candles, allFVGs);
@@ -1869,12 +1966,16 @@ const SMC = (function () {
         ictDetails.push('IFVG presente (Inversión confirmada)');
       }
 
+      let hasLtfMSS = false;
       if (ltfCandles && ltfCandles.length > 35) {
         if (detectMSS(ltfCandles, signal.type)) {
+          hasLtfMSS = true;
           ictScore += 1;
           ictDetails.push('MSS confirmado en LTF');
         }
       }
+      const sigLtf = evaluateLTFAlignment(ltfCandles, signal.type);
+      if (sigLtf.status === 'counter') continue;
 
       const baseRank = signal.confidence === 'high' ? 3 : signal.confidence === 'medium' ? 2 : 1;
       const totalScore = baseRank + ictScore;
@@ -1884,16 +1985,20 @@ const SMC = (function () {
       const isLong = signal.type === 'long';
       const buyPctStr = volData && volData.pressure ? ` (${volData.pressure.buyPercent}%)` : '';
       const sellPctStr = volData && volData.pressure ? ` (${volData.pressure.sellPercent}%)` : '';
+      const ltfAlignedFull = sigLtf.status === 'aligned' || hasLtfMSS;
       const p1Items = [
         `Tendencia Macro 1.000v: ${isLong ? 'Alcista' : 'Bajista'} (A FAVOR P1)`,
+        ltfAlignedFull
+          ? `Tendencia Actual + LTF: Acompañando movimiento ${isLong ? 'Alcista' : 'Bajista'}`
+          : 'Tendencia Actual a favor · LTF consolidando en zona',
         `Flujo de Volumen: ${isLong ? `Comprador${buyPctStr}` : `Vendedor${sellPctStr}`}`
       ];
       const p1 = {
-        status: 'aligned',
-        weight: 100,
-        badge: 'A FAVOR P1',
-        shortBadge: '✓ A FAVOR',
-        summary: `A FAVOR de Tendencia 1.000v (${isLong ? 'Alcista' : 'Bajista'}) + Volumen ${isLong ? 'Comprador' : 'Vendedor'}`,
+        status: ltfAlignedFull ? 'aligned' : 'partial',
+        weight: ltfAlignedFull ? 100 : 80,
+        badge: ltfAlignedFull ? 'A FAVOR P1 + LTF' : 'P1 + LTF EN ZONA',
+        shortBadge: ltfAlignedFull ? '✓ A FAVOR' : '◐ ESPERAR LTF',
+        summary: `A FAVOR de Tendencia Macro + Actual (${isLong ? 'Alcista' : 'Bajista'}) · ${sigLtf.summary}`,
         items: p1Items
       };
 
@@ -1906,6 +2011,12 @@ const SMC = (function () {
         if (secSet.has(det)) continue;
         if (/^Tendencia\s/i.test(det) || /^Vol(\.|umen)\s(Comprador|Vendedor)/i.test(det)) continue;
         if (!p2Items.includes(det)) p2Items.push(det);
+      }
+
+      // High confidence strictly requires LTF accompaniment too!
+      let finalConf = totalScore >= 5 ? 'high' : totalScore >= 3 ? 'medium' : 'low';
+      if (!ltfAlignedFull && finalConf === 'high') {
+        finalConf = 'medium';
       }
 
       ictSignals.push({
@@ -1924,7 +2035,7 @@ const SMC = (function () {
           p3: { score: p3Score, items: [...sec.labels] }
         },
         confluences: ictDetails,
-        confidence: totalScore >= 5 ? 'high' : totalScore >= 3 ? 'medium' : 'low',
+        confidence: finalConf,
         midnightOpen,
         dailyBias,
         hasIFVG: !!relevantIFVG,
@@ -2079,6 +2190,7 @@ const SMC = (function () {
     detectPatterns,
     getSecondaryPatternConfluence,
     getDirectionalGate,
+    evaluateLTFAlignment,
     generateSignals,
     generateICTSignals,
     detectIFVG,

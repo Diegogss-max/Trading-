@@ -98,8 +98,28 @@ const SignalTracker = (function () {
     }));
   }
 
-  function addSignal(signal) {
+  function isOrbFakeoutAtPrice(signal, price) {
+    if (!price || (signal.strategy || 'SMC').toUpperCase() !== 'ORB' || !signal.orbMeta) return false;
+    const { orbHigh, orbLow } = signal.orbMeta;
+    if (typeof orbHigh !== 'number' || typeof orbLow !== 'number' || orbHigh <= orbLow) return false;
+    const orbSize = orbHigh - orbLow;
+    if (signal.type === 'long' && price < orbHigh - orbSize * 0.20) return true;
+    if (signal.type === 'short' && price > orbLow + orbSize * 0.20) return true;
+    return false;
+  }
+
+  function addSignal(signal, currentPrice = 0) {
     const sigStrategy = signal.strategy || 'SMC';
+    const refLivePrice = Number(currentPrice) > 0 ? Number(currentPrice) : Number(signal.entry);
+
+    // 0. Live Sanity & Anti-Phantom Guard: NEVER add a signal that has ALREADY hit SL, TP, or ORB fakeout!
+    // (Prevents firing Sound + Telegram on a stale/dead signal that updateWithPrice would delete 1ms later!)
+    if (!signal.isDemo && refLivePrice > 0) {
+      if (signal.type === 'long' && (refLivePrice <= signal.sl || refLivePrice >= signal.tp)) return null;
+      if (signal.type === 'short' && (refLivePrice >= signal.sl || refLivePrice <= signal.tp)) return null;
+      if (isOrbFakeoutAtPrice(signal, refLivePrice)) return null;
+    }
+
     if (!signal.isDemo) {
       const candId = makeSignalIdentity(signal);
       // Only suppress if it is the exact same unimproved tick within 15 minutes;
@@ -111,14 +131,31 @@ const SignalTracker = (function () {
         return null;
       }
     }
-    const isDup = activeSignals.some(
-      s =>
-        (s.strategy || 'SMC') === sigStrategy &&
-        s.type === signal.type &&
-        Math.abs(s.entry - signal.entry) < signal.entry * 0.001 &&
-        Date.now() - s.createdAt < 180000
-    );
-    if (isDup) return null;
+
+    const matchesSameSetup = (s, windowMs) => {
+      if ((s.strategy || 'SMC') !== sigStrategy || s.type !== signal.type) return false;
+      const ageMs = Date.now() - (s.closedAt || s.createdAt || 0);
+      if (ageMs >= windowMs) return false;
+      if (signal.time && s.time && signal.time === s.time) return true;
+      if (
+        sigStrategy.toUpperCase() === 'ORB' &&
+        signal.orbMeta && s.orbMeta &&
+        signal.orbMeta.breakout5mTime &&
+        signal.orbMeta.breakout5mTime === s.orbMeta.breakout5mTime
+      ) {
+        return true;
+      }
+      return Math.abs(s.entry - signal.entry) < signal.entry * 0.001;
+    };
+
+    // Check BOTH activeSignals AND recent historySignals (so an already-stopped-out/fakeout setup never loops!)
+    const isDupActive = activeSignals.some(s => matchesSameSetup(s, 180000));
+    if (isDupActive) return null;
+
+    if (!signal.isDemo) {
+      const isAlreadyResolvedRecently = historySignals.some(s => matchesSameSetup(s, 45 * 60 * 1000));
+      if (isAlreadyResolvedRecently) return null;
+    }
 
     const tracked = {
       id: `s_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
@@ -140,10 +177,14 @@ const SignalTracker = (function () {
       timeframe: signal.timeframe || '15m',
       isDemo: !!signal.isDemo,
       createdAt: Date.now(),
-      status: 'active', // active, hit_tp, hit_sl, expired
+      status: 'active', // active, hit_tp, hit_sl, fakeout, expired
       feasible: true,
       feasibleReason: ''
     };
+
+    if (refLivePrice > 0) {
+      updateFeasibility(tracked, refLivePrice);
+    }
 
     activeSignals.push(tracked);
     save();
@@ -191,6 +232,11 @@ const SignalTracker = (function () {
         moveToHistory(i, 'hit_sl', currentPrice);
         changed = true;
       }
+      // Check ORB Fakeout (if price re-enters deep inside the ORB range, invalidate failed breakout immediately!)
+      else if (!s.isDemo && isOrbFakeoutAtPrice(s, currentPrice)) {
+        moveToHistory(i, 'fakeout', currentPrice);
+        changed = true;
+      }
       // Expire after 4 hours
       else if (Date.now() - s.createdAt > 4 * 60 * 60 * 1000) {
         moveToHistory(i, 'expired', currentPrice);
@@ -204,28 +250,44 @@ const SignalTracker = (function () {
 
   function updateFeasibility(signal, currentPrice) {
     const entryDist = Math.abs(currentPrice - signal.entry) / signal.entry;
-    const slDist = Math.abs(currentPrice - signal.sl);
-    const tpDist = Math.abs(signal.tp - currentPrice);
-    const totalRange = Math.abs(signal.tp - signal.sl);
+    const isOrb = (signal.strategy || 'SMC').toUpperCase() === 'ORB';
+    const tpSpan = Math.max(Math.abs(signal.tp - signal.entry), 1e-8);
+    const slSpan = Math.max(Math.abs(signal.entry - signal.sl), 1e-8);
     const progressToTP = signal.type === 'long'
-      ? (currentPrice - signal.entry) / (signal.tp - signal.entry)
-      : (signal.entry - currentPrice) / (signal.entry - signal.tp);
+      ? (currentPrice - signal.entry) / tpSpan
+      : (signal.entry - currentPrice) / tpSpan;
     const progressToSL = signal.type === 'long'
-      ? (signal.entry - currentPrice) / (signal.entry - signal.sl)
-      : (currentPrice - signal.entry) / (signal.sl - signal.entry);
+      ? (signal.entry - currentPrice) / slSpan
+      : (currentPrice - signal.entry) / slSpan;
 
-    // Determine if still feasible to enter
+    // 1. ORB Breakout Specific Guard: if price re-enters the ORB range, it's losing breakout validity (fakeout risk), NOT a "better R:R"!
+    if (isOrb && signal.orbMeta && typeof signal.orbMeta.orbHigh === 'number' && typeof signal.orbMeta.orbLow === 'number') {
+      const orbSize = Math.max(signal.orbMeta.orbHigh - signal.orbMeta.orbLow, 1e-8);
+      const reenteredLong = signal.type === 'long' && currentPrice < signal.orbMeta.orbHigh - orbSize * 0.06;
+      const reenteredShort = signal.type === 'short' && currentPrice > signal.orbMeta.orbLow + orbSize * 0.06;
+      if (reenteredLong || reenteredShort || progressToSL >= 0.35) {
+        signal.feasible = false;
+        signal.feasibleReason = 'Precio reingresó al rango ORB — riesgo de falso rompimiento';
+        return;
+      }
+    }
+
+    // 2. General Feasibility Rules (prevent backwards R:R inflation when trade is moving toward Stop Loss!)
     if (progressToTP >= 0.7) {
       signal.feasible = false;
       signal.feasibleReason = 'Precio muy cerca del TP, poco recorrido restante';
-    } else if (progressToSL >= 0.8) {
+    } else if (progressToSL >= 0.5) {
       signal.feasible = false;
-      signal.feasibleReason = 'Precio muy cerca del SL, riesgo alto';
+      signal.feasibleReason = 'Precio en retroceso profundo hacia el SL, riesgo alto';
     } else if (entryDist > 0.005 && progressToTP > 0.4) {
       signal.feasible = false;
-      signal.feasibleReason = 'Precio se alejó del entry, R:R desfavorable';
+      signal.feasibleReason = 'Precio se alejó de la entrada, R:R desfavorable';
+    } else if (progressToSL > 0.15) {
+      // Price is slightly behind original entry inside POI zone: do NOT inflate R:R off shrinking stop distance
+      const plannedRR = parseFloat(signal.refined ? signal.refined.rr : signal.rr) || 1.5;
+      signal.feasible = true;
+      signal.feasibleReason = `En zona POI (esperar rechazo de vela · R:R base 1:${plannedRR.toFixed(1)})`;
     } else {
-      // Calculate current R:R if entering now
       const currentRisk = signal.type === 'long' ? currentPrice - signal.sl : signal.sl - currentPrice;
       const currentReward = signal.type === 'long' ? signal.tp - currentPrice : currentPrice - signal.tp;
       const currentRR = currentRisk > 0 ? currentReward / currentRisk : 0;

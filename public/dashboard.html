@@ -9,19 +9,19 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>SMC Trading - BTC/USDT</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
-  <link rel="stylesheet" href="css/style.css?v=20261216c">
+  <link rel="stylesheet" href="css/style.css?v=20261216d">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700;800&family=Playfair+Display:wght@700;800;900&display=swap"
     rel="stylesheet">
   <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
   <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
-  <script src="js/smc.js?v=20261216c"></script>
-  <script src="js/orb.js?v=20261216c"></script>
-  <script src="js/simulator.js?v=20261216c"></script>
-  <script src="js/mytrades.js?v=20261216c"></script>
-  <script src="js/newsSentinel.js?v=20261216c"></script>
-  <script src="js/backtestLab.js?v=20261216c"></script>
+  <script src="js/smc.js?v=20261216d"></script>
+  <script src="js/orb.js?v=20261216d"></script>
+  <script src="js/simulator.js?v=20261216d"></script>
+  <script src="js/mytrades.js?v=20261216d"></script>
+  <script src="js/newsSentinel.js?v=20261216d"></script>
+  <script src="js/backtestLab.js?v=20261216d"></script>
 </head>
 
 <body>
@@ -164,7 +164,8 @@
           <button class="btn-icon-tool" id="soundToggleBtn" title="Activar/Desactivar Sonido de Alerta"
             aria-label="Sonido">🔊</button>
           <button class="btn-icon-tool" id="labModalOpenBtn"
-            title="Evidencia Histórica &amp; Diagnóstico Estadístico para tu Análisis en Vivo" aria-label="Análisis Estadístico">🔬</button>
+            title="Evidencia Histórica &amp; Diagnóstico Estadístico para tu Análisis en Vivo"
+            aria-label="Análisis Estadístico">🔬</button>
           <button class="btn-icon-tool" id="tgBtn" title="Notificaciones Telegram" aria-label="Telegram">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9"
               stroke-linecap="round" stroke-linejoin="round">
@@ -236,10 +237,14 @@
           <div class="inspected-case-banner" id="inspectedCaseBanner" style="display:none;">
             <span class="inspected-case-info" id="inspectedCaseInfo">🔬 Caso en estudio</span>
             <div class="inspected-case-actions">
-              <button type="button" class="btn-case-nav" onclick="window.stepInspectedLabTrade(-1)" title="Caso anterior">◀</button>
-              <button type="button" class="btn-case-nav" onclick="window.stepInspectedLabTrade(1)" title="Siguiente caso">▶</button>
-              <button type="button" class="btn-case-pick" onclick="window.reopenLabCasesModal()" title="Abrir lista para elegir otro caso de estudio">🔬 Otro caso</button>
-              <button type="button" class="btn-case-exit" onclick="window.clearInspectedLabTrade()" title="Desmarcar este caso y volver a las velas actuales en vivo">✕ Salir del caso</button>
+              <button type="button" class="btn-case-nav" onclick="window.stepInspectedLabTrade(-1)"
+                title="Caso anterior">◀</button>
+              <button type="button" class="btn-case-nav" onclick="window.stepInspectedLabTrade(1)"
+                title="Siguiente caso">▶</button>
+              <button type="button" class="btn-case-pick" onclick="window.reopenLabCasesModal()"
+                title="Abrir lista para elegir otro caso de estudio">🔬 Otro caso</button>
+              <button type="button" class="btn-case-exit" onclick="window.clearInspectedLabTrade()"
+                title="Desmarcar este caso y volver a las velas actuales en vivo">✕ Salir del caso</button>
             </div>
           </div>
         </div>
@@ -261,10 +266,12 @@
             title="Multi-Timeframe, ORB, Volumen y Contexto">
             <span>Mercado</span>
           </button>
-          <button type="button" class="hub-tab-btn" data-hub-tab="news" title="Centinela Noticias BTCUSDT &amp; Calendario Macro">
+          <button type="button" class="hub-tab-btn" data-hub-tab="news"
+            title="Centinela Noticias BTCUSDT &amp; Calendario Macro">
             <span>Noticias</span>
           </button>
-          <button type="button" class="hub-tab-btn" data-hub-tab="lab" title="Evidencia Histórica de las últimas 1.000 velas para apoyar tu Análisis en Vivo">
+          <button type="button" class="hub-tab-btn" data-hub-tab="lab"
+            title="Evidencia Histórica de las últimas 1.000 velas para apoyar tu Análisis en Vivo">
             <span>Análisis</span>
           </button>
           <button type="button" class="hub-tab-btn" data-hub-tab="layers" title="Capas Visuales, Motores y Leyenda">
@@ -278,7 +285,9 @@
           <div class="panel-section">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
               <h3 style="margin-bottom:0;">🎯 Señales Recomendadas</h3>
-              <button type="button" class="btn-mini-action" id="testSignalPreviewBtn" onclick="triggerDemoSignal(event)" title="Genera una señal de prueba (y la envía a Telegram si está activo) para previsualizar el formato P1/P2/P3">🧪 Señal Prueba</button>
+              <button type="button" class="btn-mini-action" id="testSignalPreviewBtn" onclick="triggerDemoSignal(event)"
+                title="Genera una señal de prueba (y la envía a Telegram si está activo) para previsualizar el formato P1/P2/P3">🧪
+                Señal Prueba</button>
             </div>
             <div>
               <div class="signals-header-wrapper" style="margin-bottom:8px;">
@@ -337,7 +346,8 @@
                 <span class="closed-trades-count" id="closedTradesCountBadge">0</span>
               </summary>
               <div class="history-list" id="myTradesHistory" style="margin-top:8px;">
-                <div class="no-signals onboarding-state">📋 Tu historial aparecerá aquí al cerrar tu primera operación.</div>
+                <div class="no-signals onboarding-state">📋 Tu historial aparecerá aquí al cerrar tu primera operación.
+                </div>
               </div>
             </details>
           </div>
@@ -467,19 +477,23 @@
                   <span class="sentinel-vol-label">Volatilidad Diaria:</span>
                   <span class="sentinel-vol-badge" id="sentinelVolBadge">--/100</span>
                 </div>
-                <button type="button" class="btn-mini-action" id="sentinelRefreshBtn" title="Escanear noticias directas e indirectas ahora">↻ Escanear</button>
+                <button type="button" class="btn-mini-action" id="sentinelRefreshBtn"
+                  title="Escanear noticias directas e indirectas ahora">↻ Escanear</button>
               </div>
 
               <div class="sentinel-confluences-box" id="sentinelConfluencesBox">
-                <div class="no-signals" style="padding:6px 0;">Escaneando catalizadores directos (BTC/ETF) e indirectos (Fed/USD)...</div>
+                <div class="no-signals" style="padding:6px 0;">Escaneando catalizadores directos (BTC/ETF) e indirectos
+                  (Fed/USD)...</div>
               </div>
 
               <div class="sentinel-toggles-row">
-                <label class="toggle-control" title="Aplica automáticamente el flujo noticioso diario de BTCUSDT a las confluencias P1, P2 y P3">
+                <label class="toggle-control"
+                  title="Aplica automáticamente el flujo noticioso diario de BTCUSDT a las confluencias P1, P2 y P3">
                   <input type="checkbox" id="toggle-sentinel-active" checked>
                   <span>Aplicar a Confluencias (P1/P2/P3)</span>
                 </label>
-                <label class="toggle-control" title="Bloquea señales automáticas durante la ventana exacta de publicación de noticias 3★">
+                <label class="toggle-control"
+                  title="Bloquea señales automáticas durante la ventana exacta de publicación de noticias 3★">
                   <input type="checkbox" id="toggle-sentinel-lock" checked>
                   <span>Bloqueo P1 en 3★</span>
                 </label>
@@ -514,7 +528,9 @@
             <h3>🔬 Evidencia para tu Análisis</h3>
             <div>
               <div class="lab-purpose-banner">
-                <b>¿Para qué sirve esto?</b> Revisa las últimas <b>1.000 velas reales</b> de BTC y te dice qué suele pasar cuando el mercado está <b>igual que ahora</b>, qué gatillo está funcionando de verdad y qué trampas evitar hoy.
+                <b>¿Para qué sirve esto?</b> Revisa las últimas <b>1.000 velas reales</b> de BTC y te dice qué suele
+                pasar cuando el mercado está <b>igual que ahora</b>, qué gatillo está funcionando de verdad y qué
+                trampas evitar hoy.
               </div>
 
               <div class="lab-controls-row">
@@ -525,19 +541,22 @@
                   <option value="4h">Analizar en 4H (Macro)</option>
                 </select>
                 <button type="button" class="btn-lab-primary" id="btRunSuiteSidebarBtn">↻ Actualizar</button>
-                <button type="button" class="btn-mini-action" id="btOpenFullLabBtn" title="Abrir Panel Completo con Casos Reales y Filtros">⤢ Detalle</button>
+                <button type="button" class="btn-mini-action" id="btOpenFullLabBtn"
+                  title="Abrir Panel Completo con Casos Reales y Filtros">⤢ Detalle</button>
               </div>
 
               <!-- Live Analytical Briefing & Playbook Container (Auto-populated!) -->
               <div id="btSidebarResultsList" class="bt-sidebar-results">
-                <div class="no-signals" style="padding:10px 0;">⏳ Analizando las últimas 1.000 velas reales de BTC/USDT...</div>
+                <div class="no-signals" style="padding:10px 0;">⏳ Analizando las últimas 1.000 velas reales de
+                  BTC/USDT...</div>
               </div>
 
               <!-- Active Filters Applied to Live Signals -->
               <div class="learned-rules-card" id="learnedRulesSidebarCard" style="margin-top:10px;">
                 <div class="learned-card-header">
                   <span>🛡️ Filtros Activos en tus Señales</span>
-                  <button type="button" class="btn-link-reset" id="btResetLearnedSidebarBtn" title="Quitar filtros adicionales y volver al modo estándar">Quitar filtros</button>
+                  <button type="button" class="btn-link-reset" id="btResetLearnedSidebarBtn"
+                    title="Quitar filtros adicionales y volver al modo estándar">Quitar filtros</button>
                 </div>
                 <div id="learnedRulesSlotsHtml" class="learned-slots-list">
                   <div class="learned-slot empty">Sin filtros extra activos (usando configuración estándar).</div>
@@ -559,9 +578,12 @@
                   👁️ Activar Todas las Capas
                 </button>
                 <div class="master-layers-subrow">
-                  <button type="button" class="btn-master-group" id="btnToggleSmcGroup" title="Activar/Desactivar solo las capas SMC/ICT">SMC</button>
-                  <button type="button" class="btn-master-group" id="btnToggleOrbGroup" title="Activar/Desactivar solo las capas ORB">ORB</button>
-                  <button type="button" class="btn-master-group clear" id="btnClearAllLayers" title="Dejar el gráfico 100% limpio (solo velas y tus trades)">Limpiar</button>
+                  <button type="button" class="btn-master-group" id="btnToggleSmcGroup"
+                    title="Activar/Desactivar solo las capas SMC/ICT">SMC</button>
+                  <button type="button" class="btn-master-group" id="btnToggleOrbGroup"
+                    title="Activar/Desactivar solo las capas ORB">ORB</button>
+                  <button type="button" class="btn-master-group clear" id="btnClearAllLayers"
+                    title="Dejar el gráfico 100% limpio (solo velas y tus trades)">Limpiar</button>
                 </div>
               </div>
 
@@ -668,30 +690,62 @@
     <!-- Mobile App Bottom Navigation Bar (Only rendered on <= 768px via CSS) -->
     <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Navegación móvil">
       <button type="button" class="mob-nav-btn active" data-mob-view="chart">
-        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9"
+          stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
+          <polyline points="16 7 22 7 22 13" />
+        </svg>
         <span>Gráfico</span>
       </button>
       <button type="button" class="mob-nav-btn" data-mob-view="signals">
         <span class="mob-nav-icon-wrap">
-          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/></svg>
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9"
+            stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="12" r="4" />
+            <line x1="12" y1="2" x2="12" y2="4" />
+            <line x1="12" y1="20" x2="12" y2="22" />
+            <line x1="2" y1="12" x2="4" y2="12" />
+            <line x1="20" y1="12" x2="22" y2="12" />
+          </svg>
           <span class="mob-nav-badge" id="mobSignalsBadge" style="display:none;">0</span>
         </span>
         <span>Señales</span>
       </button>
       <button type="button" class="mob-nav-btn" data-mob-view="market">
-        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="12" width="4" height="8" rx="1"/><rect x="10" y="8" width="4" height="12" rx="1"/><rect x="17" y="4" width="4" height="16" rx="1"/></svg>
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9"
+          stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="12" width="4" height="8" rx="1" />
+          <rect x="10" y="8" width="4" height="12" rx="1" />
+          <rect x="17" y="4" width="4" height="16" rx="1" />
+        </svg>
         <span>Mercado</span>
       </button>
       <button type="button" class="mob-nav-btn" data-mob-view="news">
-        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9"
+          stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="17" rx="2" />
+          <line x1="16" y1="2" x2="16" y2="6" />
+          <line x1="8" y1="2" x2="8" y2="6" />
+          <line x1="3" y1="10" x2="21" y2="10" />
+        </svg>
         <span>Noticias</span>
       </button>
       <button type="button" class="mob-nav-btn" data-mob-view="lab">
-        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v5.4L5.2 17a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 8.4V3"/></svg>
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9"
+          stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 3h6" />
+          <path d="M10 3v5.4L5.2 17a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 8.4V3" />
+        </svg>
         <span>Análisis</span>
       </button>
       <button type="button" class="mob-nav-btn" data-mob-view="layers">
-        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9"
+          stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="12 2 2 7 12 12 22 7 12 2" />
+          <polyline points="2 12 12 17 22 12" />
+          <polyline points="2 17 12 22 22 17" />
+        </svg>
         <span>Capas</span>
       </button>
     </nav>
@@ -967,7 +1021,8 @@
         <div>
           <h2 style="margin:0;">🔬 Centro de Evidencia Histórica para tu Análisis en Vivo</h2>
           <div style="font-size:12px;color:var(--text-secondary);margin-top:3px;">
-            No son números hipotéticos al azar: es lo que <b>realmente hizo BTC/USDT en las últimas 1.000 velas</b> cuando estuvo en condiciones como la de hoy.
+            No son números hipotéticos al azar: es lo que <b>realmente hizo BTC/USDT en las últimas 1.000 velas</b>
+            cuando estuvo en condiciones como la de hoy.
           </div>
         </div>
         <button class="guide-close" id="labModalClose">✕</button>
@@ -975,7 +1030,8 @@
       <div class="guide-body">
         <div class="lab-modal-toolbar">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <label style="font-size:12px;color:var(--text-secondary);font-weight:600;">Temporalidad a diagnosticar:</label>
+            <label style="font-size:12px;color:var(--text-secondary);font-weight:600;">Temporalidad a
+              diagnosticar:</label>
             <select id="btModalTfSelect" class="orb-tz-select" style="width:auto;">
               <option value="15m" selected>15m (Intradía / Principal)</option>
               <option value="5m">5m (Confirmación / Corto plazo)</option>
@@ -983,7 +1039,9 @@
               <option value="4h">4H (Estructura Macro)</option>
             </select>
             <button type="button" class="btn-lab-primary" id="btModalRunBtn">↻ Analizar Ahora</button>
-            <button type="button" class="btn-lab-gold" id="btAutoLearnBestBtn" title="Activa en tus señales en vivo el filtro que demostró evitar más pérdidas en las últimas 1.000 velas">🛡️ Activar Mejor Filtro Recomendado</button>
+            <button type="button" class="btn-lab-gold" id="btAutoLearnBestBtn"
+              title="Activa en tus señales en vivo el filtro que demostró evitar más pérdidas en las últimas 1.000 velas">🛡️
+              Activar Mejor Filtro Recomendado</button>
           </div>
           <button type="button" class="btn-mini-action" id="btModalResetAllBtn">Quitar Filtros Extra</button>
         </div>
@@ -1000,7 +1058,8 @@
         <details class="lab-custom-builder" style="margin-top:16px;">
           <summary>🧪 ¿Quieres comprobar una idea tuya? ("¿Qué pasa si solo opero cuando...?")</summary>
           <p style="font-size:11.5px;color:var(--text-secondary);margin:8px 0 4px;">
-            Pon a prueba tu propia regla sobre las últimas 1.000 velas antes de arriesgar dinero real. Si mejora el acierto, podrás activarla como filtro.
+            Pon a prueba tu propia regla sobre las últimas 1.000 velas antes de arriesgar dinero real. Si mejora el
+            acierto, podrás activarla como filtro.
           </p>
           <div class="lab-custom-grid">
             <div>
@@ -1054,15 +1113,16 @@
             </div>
           </div>
           <div style="margin-top:10px;display:flex;justify-content:flex-end;">
-            <button type="button" class="btn-lab-primary" id="btRunCustomHypBtn">🔍 Comprobar mi Regla en las últimas 1.000 velas</button>
+            <button type="button" class="btn-lab-primary" id="btRunCustomHypBtn">🔍 Comprobar mi Regla en las últimas
+              1.000 velas</button>
           </div>
         </details>
       </div>
     </div>
   </div>
 
-  <script src="js/telegram.js?v=20261216c"></script>
-  <script src="js/app.js?v=20261216c"></script>
+  <script src="js/telegram.js?v=20261216d"></script>
+  <script src="js/app.js?v=20261216d"></script>
 </body>
 
 </html>

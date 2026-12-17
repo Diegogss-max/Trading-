@@ -314,10 +314,18 @@ const ORB = (function () {
   }
 
   /**
-   * Priority 1 Evaluator: 1,000-candle Macro Trend + Predominant Volume
+   * Priority 1 Evaluator: 1,000-candle Macro Trend + Current 15m Trend + Lower Timeframe (5m/1m) Accompaniment + Predominant Volume
    */
   function evaluatePriority1Context(direction, macroContext) {
-    const { primaryTrend = 'neutral', volumeBias = 'neutral', buyPercent = '50.0', sellPercent = '50.0' } = macroContext || {};
+    const {
+      primaryTrend = 'neutral',
+      current15mTrend = 'neutral',
+      ltf5m = null,
+      ltf1m = null,
+      volumeBias = 'neutral',
+      buyPercent = '50.0',
+      sellPercent = '50.0'
+    } = macroContext || {};
     const targetBias = direction === 'long' ? 'bullish' : 'bearish';
     const oppBias = direction === 'long' ? 'bearish' : 'bullish';
 
@@ -325,34 +333,47 @@ const ORB = (function () {
     const volAligned = volumeBias === targetBias;
     const trendOpposed = primaryTrend === oppBias;
     const volOpposed = volumeBias === oppBias;
+    const current15mOpposed = current15mTrend === oppBias;
+    const ltf5mOpposed = !!(ltf5m && ltf5m.status === 'counter');
+    const ltf1mOpposed = !!(ltf1m && ltf1m.status === 'counter');
+    const ltfAligned = (!ltf5m || ltf5m.status === 'aligned') && (!ltf1m || ltf1m.status !== 'counter');
 
     const trendText = primaryTrend === 'bullish' ? 'Alcista' : primaryTrend === 'bearish' ? 'Bajista' : 'Neutral';
+    const cur15Text = current15mTrend === 'bullish' ? 'Alcista' : current15mTrend === 'bearish' ? 'Bajista' : 'Neutral';
     const volText = volumeBias === 'bullish'
       ? `Comprador (${buyPercent}%)`
       : volumeBias === 'bearish'
       ? `Vendedor (${sellPercent}%)`
       : 'Equilibrado';
 
-    if (trendAligned && volAligned) {
+    if (trendOpposed || volOpposed || current15mOpposed || ltf5mOpposed || ltf1mOpposed) {
+      let opposeDetail = `Tendencia Macro ${trendText} · Actual 15m ${cur15Text} · Vol ${volText}`;
+      if (ltf5mOpposed || ltf1mOpposed) {
+        opposeDetail += ' · LTF (5m/1m) en contra';
+      }
       return {
-        status: 'aligned',
-        weight: 100,
-        badge: 'A FAVOR P1',
-        shortBadge: '✓ A FAVOR',
-        summary: `A FAVOR de Tendencia 1.000v (${trendText}) y Volumen (${volText})`,
+        status: 'counter',
+        weight: 0,
+        badge: 'EN CONTRA P1/LTF',
+        shortBadge: '⚠ CONTRA P1/LTF',
+        summary: `EN CONTRA del Flujo Multi-TF: ${opposeDetail}`,
         primaryTrend,
+        current15mTrend,
+        ltfAligned: false,
         volumeBias
       };
     }
 
-    if (trendOpposed || volOpposed) {
+    if (trendAligned && volAligned && ltfAligned) {
       return {
-        status: 'counter',
-        weight: 0,
-        badge: 'EN CONTRA P1',
-        shortBadge: '⚠ CONTRA P1',
-        summary: `EN CONTRA del Filtro Macro: Tendencia 1.000v ${trendText} · Volumen ${volText}`,
+        status: 'aligned',
+        weight: 100,
+        badge: 'A FAVOR P1 + LTF',
+        shortBadge: '✓ A FAVOR',
+        summary: `A FAVOR de Tendencia Macro + Actual 15m + LTF (5m/1m) (${trendText}) y Volumen (${volText})`,
         primaryTrend,
+        current15mTrend,
+        ltfAligned: true,
         volumeBias
       };
     }
@@ -362,8 +383,10 @@ const ORB = (function () {
       weight: 50,
       badge: 'P1 MIXTO',
       shortBadge: '◐ MIXTO P1',
-      summary: `Contexto Macro Parcial: Tendencia 1.000v ${trendText} · Volumen ${volText}`,
+      summary: `Contexto Multi-TF Parcial: Macro ${trendText} · Actual 15m ${cur15Text} · Volumen ${volText}`,
       primaryTrend,
+      current15mTrend,
+      ltfAligned,
       volumeBias
     };
   }
@@ -566,11 +589,29 @@ const ORB = (function () {
       const upperWick = c.high - Math.max(c.open, c.close);
       const lowerWick = Math.min(c.open, c.close) - c.low;
       const minBuffer = Math.max(session.orbSize * 0.04, avgRange5m * 0.08);
+      // Strict fakeout threshold: if 5m closes >15% back inside the ORB range, the breakout failed (fakeout)
+      const longFakeoutFloor5m = session.orbHigh - session.orbSize * 0.15;
+      const shortFakeoutCeil5m = session.orbLow + session.orbSize * 0.15;
 
-      if (activeDirection === 'long' && c.close < session.orbMid) {
+      if (activeDirection === 'long' && c.close < longFakeoutFloor5m) {
         activeDirection = null;
-      } else if (activeDirection === 'short' && c.close > session.orbMid) {
+      } else if (activeDirection === 'short' && c.close > shortFakeoutCeil5m) {
         activeDirection = null;
+      }
+
+      // Invalidate any prior active 5m breakout (EVEN IF 1m already triggered!) when price re-enters the ORB range
+      for (const brk of session.breakouts5m) {
+        if (!brk.invalidated && c.time > brk.time) {
+          if (brk.direction === 'long' && c.close < longFakeoutFloor5m) {
+            brk.invalidated = true;
+            brk.invalidatedTime = c.time;
+            if (activeDirection === 'long') activeDirection = null;
+          } else if (brk.direction === 'short' && c.close > shortFakeoutCeil5m) {
+            brk.invalidated = true;
+            brk.invalidatedTime = c.time;
+            if (activeDirection === 'short') activeDirection = null;
+          }
+        }
       }
 
       // Bullish 5m Breakout above ORB High
@@ -651,17 +692,7 @@ const ORB = (function () {
         }
       }
 
-      for (const brk of session.breakouts5m) {
-        if (!brk.invalidated && !brk.triggered1m && c.time > brk.time) {
-          if (brk.direction === 'long' && c.close < session.orbMid) {
-            brk.invalidated = true;
-            brk.invalidatedTime = c.time;
-          } else if (brk.direction === 'short' && c.close > session.orbMid) {
-            brk.invalidated = true;
-            brk.invalidatedTime = c.time;
-          }
-        }
-      }
+      // (5m fakeout invalidation already evaluated at top of loop before new breakout checks)
     }
 
     if (session.breakouts5m.some(b => !b.invalidated)) {
@@ -671,8 +702,19 @@ const ORB = (function () {
     }
   }
 
+  function computeCausalEMA(candles, endIdx, period = 20) {
+    if (!candles || endIdx < 0) return null;
+    const start = Math.max(0, endIdx - period * 3);
+    const k = 2 / (period + 1);
+    let ema = candles[start].close;
+    for (let i = start + 1; i <= endIdx; i++) {
+      ema = candles[i].close * k + ema * (1 - k);
+    }
+    return ema;
+  }
+
   /**
-   * Step 3: Refine & Trigger 1m Entry Execution
+   * Step 3: Refine & Trigger 1m Entry Execution (with strict Fakeout invalidation & LTF 1m accompaniment)
    */
   function detectEntries1m(session, candles1m, config, macroContext, smcContext) {
     if (!Array.isArray(candles1m) || candles1m.length < 20 || session.breakouts5m.length === 0) return;
@@ -680,6 +722,13 @@ const ORB = (function () {
     const closed1m = getClosedCandles(candles1m);
     if (closed1m.length === 0) return;
     const earliest1mTime = closed1m[0].time;
+
+    // Strict ORB fakeout boundaries: if price closes >20% back inside the ORB range (or wicks >=38% toward ORB 50%),
+    // it is a FAKEOUT (Falso Rompimiento) — never enter in the middle of the range, and invalidate immediately!
+    const longCloseFakeout1m = session.orbHigh - session.orbSize * 0.20;
+    const longWickFakeout1m = session.orbHigh - session.orbSize * 0.38;
+    const shortCloseFakeout1m = session.orbLow + session.orbSize * 0.20;
+    const shortWickFakeout1m = session.orbLow + session.orbSize * 0.38;
 
     for (const brk of session.breakouts5m) {
       if (brk.confirmCloseTime < earliest1mTime - 600) continue;
@@ -689,39 +738,97 @@ const ORB = (function () {
       let pullbackExtreme = brk.direction === 'long' ? brk.low : brk.high;
       let microSwingHigh = brk.high;
       let microSwingLow = brk.low;
+      let triggeredEntryObj = null;
 
       for (let i = 1; i < closed1m.length; i++) {
         const c = closed1m[i];
         if (c.time < brk.confirmCloseTime) continue;
+
+        // If an entry already triggered on this breakout, keep monitoring subsequent 1m bars for fakeout / SL / TP resolution!
+        if (triggeredEntryObj) {
+          if (brk.direction === 'long') {
+            if (c.low <= triggeredEntryObj.sl) {
+              triggeredEntryObj.resolved = true;
+              triggeredEntryObj.resolvedReason = 'hit_sl';
+              brk.invalidated = true;
+              brk.invalidatedTime = c.time;
+              break;
+            }
+            if (c.high >= triggeredEntryObj.tp) {
+              triggeredEntryObj.resolved = true;
+              triggeredEntryObj.resolvedReason = 'hit_tp';
+              break;
+            }
+            if (c.close < longCloseFakeout1m || c.low < longWickFakeout1m) {
+              triggeredEntryObj.invalidated = true;
+              triggeredEntryObj.invalidatedReason = 'fakeout_reentered_range';
+              brk.invalidated = true;
+              brk.invalidatedTime = c.time;
+              break;
+            }
+          } else {
+            if (c.high >= triggeredEntryObj.sl) {
+              triggeredEntryObj.resolved = true;
+              triggeredEntryObj.resolvedReason = 'hit_sl';
+              brk.invalidated = true;
+              brk.invalidatedTime = c.time;
+              break;
+            }
+            if (c.low <= triggeredEntryObj.tp) {
+              triggeredEntryObj.resolved = true;
+              triggeredEntryObj.resolvedReason = 'hit_tp';
+              break;
+            }
+            if (c.close > shortCloseFakeout1m || c.high > shortWickFakeout1m) {
+              triggeredEntryObj.invalidated = true;
+              triggeredEntryObj.invalidatedReason = 'fakeout_reentered_range';
+              brk.invalidated = true;
+              brk.invalidatedTime = c.time;
+              break;
+            }
+          }
+          continue;
+        }
+
         if (c.time > maxExecTime) break;
+        if (brk.invalidated && (!brk.invalidatedTime || c.time >= brk.invalidatedTime)) break;
 
         const prev = closed1m[i - 1];
         const avgRange1m = getAvgRange(closed1m, i, 20);
+        const ema20_1m = computeCausalEMA(closed1m, i, 20);
         const body = Math.abs(c.close - c.open);
 
         if (brk.direction === 'long') {
-          if (c.close < session.orbMid) {
+          if (c.close < longCloseFakeout1m || c.low < longWickFakeout1m) {
             brk.invalidated = true;
             brk.invalidatedTime = c.time;
             break;
           }
 
           pullbackExtreme = Math.min(pullbackExtreme, c.low);
-          const retestZoneTop = session.orbHigh + Math.max(session.orbSize * 0.22, avgRange1m * 0.9);
+          const retestZoneTop = session.orbHigh + Math.max(session.orbSize * 0.18, avgRange1m * 0.8);
+          const retestZoneFloor = session.orbHigh - session.orbSize * 0.15;
 
           if (c.close <= c.open || c.low <= retestZoneTop) {
             pauseOrPullbackSeen = true;
           }
 
+          // LTF 1m accompaniment: trigger candle must close strictly ABOVE ORB High AND with 1m EMA20 support
+          const ltf1mAccompanies = ema20_1m === null || c.close >= ema20_1m * 0.9995;
+
           const isRetestTrigger =
+            ltf1mAccompanies &&
             (c.low <= retestZoneTop || prev.low <= retestZoneTop) &&
+            c.low >= retestZoneFloor &&
+            prev.low >= longWickFakeout1m &&
             c.close > session.orbHigh &&
             c.close > c.open &&
             body >= avgRange1m * 0.22 &&
             c.close >= prev.high;
 
-          const maxExtension = session.orbHigh + Math.max(session.orbSize * 0.8, avgRange1m * 4.5);
+          const maxExtension = session.orbHigh + Math.max(session.orbSize * 0.75, avgRange1m * 4.0);
           const isContinuationTrigger =
+            ltf1mAccompanies &&
             pauseOrPullbackSeen &&
             c.close > microSwingHigh &&
             c.close > session.orbHigh &&
@@ -733,8 +840,8 @@ const ORB = (function () {
 
           if (isRetestTrigger || isContinuationTrigger) {
             const entryPrice = c.close;
-            const structuralFloor = Math.min(pullbackExtreme, session.orbHigh - session.orbSize * 0.25);
-            const cappedFloor = Math.max(session.orbLow - session.orbSize * 0.1, Math.min(structuralFloor, session.orbMid));
+            const structuralFloor = Math.min(pullbackExtreme, session.orbHigh - session.orbSize * 0.18);
+            const cappedFloor = Math.max(longWickFakeout1m, Math.min(structuralFloor, session.orbHigh - session.orbSize * 0.08));
             const sl = cappedFloor - Math.max(avgRange1m * 0.25, entryPrice * 0.0003);
             const tp = findORBTarget(entryPrice, 'long', session, smcContext);
             const risk = Math.abs(entryPrice - sl);
@@ -746,7 +853,7 @@ const ORB = (function () {
               const triggerMode = isRetestTrigger ? 'retest_1m' : 'continuation_1m';
 
               brk.triggered1m = true;
-              session.entries1m.push({
+              triggeredEntryObj = {
                 direction: 'long',
                 time: c.time,
                 entry: entryPrice,
@@ -758,35 +865,45 @@ const ORB = (function () {
                 orbHigh: session.orbHigh,
                 orbLow: session.orbLow,
                 dayKey: session.dayKey,
+                invalidated: false,
+                resolved: false,
                 p1
-              });
+              };
+              session.entries1m.push(triggeredEntryObj);
               session.status = 'entry_triggered_1m';
-              break;
             }
           }
         } else {
-          if (c.close > session.orbMid) {
+          if (c.close > shortCloseFakeout1m || c.high > shortWickFakeout1m) {
             brk.invalidated = true;
             brk.invalidatedTime = c.time;
             break;
           }
 
           pullbackExtreme = Math.max(pullbackExtreme, c.high);
-          const retestZoneBottom = session.orbLow - Math.max(session.orbSize * 0.22, avgRange1m * 0.9);
+          const retestZoneBottom = session.orbLow - Math.max(session.orbSize * 0.18, avgRange1m * 0.8);
+          const retestZoneCeil = session.orbLow + session.orbSize * 0.15;
 
           if (c.close >= c.open || c.high >= retestZoneBottom) {
             pauseOrPullbackSeen = true;
           }
 
+          // LTF 1m accompaniment: trigger candle must close strictly BELOW ORB Low AND with 1m EMA20 bearish alignment
+          const ltf1mAccompanies = ema20_1m === null || c.close <= ema20_1m * 1.0005;
+
           const isRetestTrigger =
+            ltf1mAccompanies &&
             (c.high >= retestZoneBottom || prev.high >= retestZoneBottom) &&
+            c.high <= retestZoneCeil &&
+            prev.high <= shortWickFakeout1m &&
             c.close < session.orbLow &&
             c.close < c.open &&
             body >= avgRange1m * 0.22 &&
             c.close <= prev.low;
 
-          const maxExtension = session.orbLow - Math.max(session.orbSize * 0.8, avgRange1m * 4.5);
+          const maxExtension = session.orbLow - Math.max(session.orbSize * 0.75, avgRange1m * 4.0);
           const isContinuationTrigger =
+            ltf1mAccompanies &&
             pauseOrPullbackSeen &&
             c.close < microSwingLow &&
             c.close < session.orbLow &&
@@ -798,8 +915,8 @@ const ORB = (function () {
 
           if (isRetestTrigger || isContinuationTrigger) {
             const entryPrice = c.close;
-            const structuralCeiling = Math.max(pullbackExtreme, session.orbLow + session.orbSize * 0.25);
-            const cappedCeiling = Math.min(session.orbHigh + session.orbSize * 0.1, Math.max(structuralCeiling, session.orbMid));
+            const structuralCeiling = Math.max(pullbackExtreme, session.orbLow + session.orbSize * 0.18);
+            const cappedCeiling = Math.min(shortWickFakeout1m, Math.max(structuralCeiling, session.orbLow + session.orbSize * 0.08));
             const sl = cappedCeiling + Math.max(avgRange1m * 0.25, entryPrice * 0.0003);
             const tp = findORBTarget(entryPrice, 'short', session, smcContext);
             const risk = Math.abs(sl - entryPrice);
@@ -811,7 +928,7 @@ const ORB = (function () {
               const triggerMode = isRetestTrigger ? 'retest_1m' : 'continuation_1m';
 
               brk.triggered1m = true;
-              session.entries1m.push({
+              triggeredEntryObj = {
                 direction: 'short',
                 time: c.time,
                 entry: entryPrice,
@@ -823,14 +940,20 @@ const ORB = (function () {
                 orbHigh: session.orbHigh,
                 orbLow: session.orbLow,
                 dayKey: session.dayKey,
+                invalidated: false,
+                resolved: false,
                 p1
-              });
+              };
+              session.entries1m.push(triggeredEntryObj);
               session.status = 'entry_triggered_1m';
-              break;
             }
           }
         }
       }
+    }
+
+    if (session.breakouts5m.every(b => b.invalidated) && session.breakouts5m.length > 0) {
+      session.status = 'awaiting_breakout_5m';
     }
   }
 
@@ -873,7 +996,7 @@ const ORB = (function () {
     const rankScore = p1.weight + p2Score * 10 + p3Score;
 
     let confidence = 'low';
-    if (p1.status === 'aligned' && (p2Score + p3Score >= 5) && (!postStats || postStats.regime !== 'weak_compression')) {
+    if (p1.status === 'aligned' && p1.ltfAligned !== false && (p2Score + p3Score >= 5) && (!postStats || postStats.regime !== 'weak_compression')) {
       confidence = 'high';
     } else if (p1.status === 'aligned' || (p1.status === 'partial' && p2Score + p3Score >= 5)) {
       confidence = 'medium';
@@ -881,6 +1004,9 @@ const ORB = (function () {
 
     const p1Items = [
       `Tendencia Macro 1.000v: ${p1.primaryTrend === 'bullish' ? 'Alcista' : p1.primaryTrend === 'bearish' ? 'Bajista' : 'Neutral'} (${p1.badge})`,
+      p1.ltfAligned
+        ? `Tendencia Actual (15m) + LTF (5m/1m): Acompañando movimiento`
+        : `Tendencia Actual (15m) / LTF: ${p1.current15mTrend === 'bullish' ? 'Alcista' : p1.current15mTrend === 'bearish' ? 'Bajista' : 'Mixto'}`,
       `Flujo de Volumen: ${p1.volumeBias === 'bullish' ? `Comprador (${macro.buyPercent || '50.0'}%)` : p1.volumeBias === 'bearish' ? `Vendedor (${macro.sellPercent || '50.0'}%)` : 'Equilibrado'}`
     ];
 
@@ -934,8 +1060,9 @@ const ORB = (function () {
   function analyze({ candles15m, candles5m, candles1m, htfAnalysis, smcContext, configOverride }) {
     const config = configOverride ? { ...currentConfig, ...configOverride } : { ...currentConfig };
 
-    // Build Priority 1 Macro Context (1,000-candle 15m + HTF + Predominant Volume)
+    // Build Priority 1 Multi-Timeframe Context (Macro 4H/1D + Current 15m + LTF 5m/1m + Predominant Volume)
     let primaryTrend = 'neutral';
+    let current15mTrend = 'neutral';
     let volumeBias = 'neutral';
     let buyPercent = '50.0';
     let sellPercent = '50.0';
@@ -943,6 +1070,7 @@ const ORB = (function () {
     if (typeof SMC !== 'undefined') {
       const struct15m = (smcContext && smcContext.structure) ||
         (candles15m && candles15m.length >= 30 ? SMC.analyzeStructure(candles15m) : null);
+      current15mTrend = struct15m ? (struct15m.currentTrend !== 'neutral' ? struct15m.currentTrend : struct15m.trend) : 'neutral';
       const vol15m = (smcContext && smcContext.volume) ||
         (candles15m && candles15m.length >= 20 ? SMC.analyzeVolume(candles15m) : null);
       const t4h = htfAnalysis && htfAnalysis['4h'] && htfAnalysis['4h'].structure ? htfAnalysis['4h'].structure.trend : 'neutral';
@@ -957,7 +1085,22 @@ const ORB = (function () {
       }
     }
 
-    const macroContext = { primaryTrend, volumeBias, buyPercent, sellPercent };
+    const ltf5mLong = (typeof SMC !== 'undefined' && SMC.evaluateLTFAlignment) ? SMC.evaluateLTFAlignment(candles5m, 'long') : null;
+    const ltf5mShort = (typeof SMC !== 'undefined' && SMC.evaluateLTFAlignment) ? SMC.evaluateLTFAlignment(candles5m, 'short') : null;
+    const ltf1mLong = (typeof SMC !== 'undefined' && SMC.evaluateLTFAlignment) ? SMC.evaluateLTFAlignment(candles1m, 'long') : null;
+    const ltf1mShort = (typeof SMC !== 'undefined' && SMC.evaluateLTFAlignment) ? SMC.evaluateLTFAlignment(candles1m, 'short') : null;
+
+    const buildDirContext = (dir) => ({
+      primaryTrend,
+      current15mTrend,
+      ltf5m: dir === 'long' ? ltf5mLong : ltf5mShort,
+      ltf1m: dir === 'long' ? ltf1mLong : ltf1mShort,
+      volumeBias,
+      buyPercent,
+      sellPercent
+    });
+
+    const macroContext = { primaryTrend, current15mTrend, volumeBias, buyPercent, sellPercent };
     const patterns15m = (smcContext && smcContext.patterns) ||
       ((typeof SMC !== 'undefined' && candles15m && candles15m.length >= 10)
         ? SMC.detectPatterns(candles15m, smcContext && smcContext.structure)
@@ -970,31 +1113,59 @@ const ORB = (function () {
       detectEntries1m(session, candles1m || [], config, macroContext, smcContext);
 
       for (const brk of session.breakouts5m) {
-        brk.p1 = evaluatePriority1Context(brk.direction, macroContext);
+        brk.p1 = evaluatePriority1Context(brk.direction, buildDirContext(brk.direction));
         brk.postBreakoutStats = analyzePostBreakoutCandleMetrics(candles5m || [], brk, session, Infinity, '5m');
         brk.postBreakoutStats1m = analyzePostBreakoutCandleMetrics(candles1m || [], brk, session, Infinity, '1m');
       }
       for (const ent of session.entries1m) {
+        const dirCtx = buildDirContext(ent.direction);
+        ent.p1 = evaluatePriority1Context(ent.direction, dirCtx);
         const parentBrk = session.breakouts5m.find(b => b.time === ent.breakout5mTime) || session.breakouts5m[session.breakouts5m.length - 1];
         if (parentBrk) {
+          if (parentBrk.invalidated) ent.invalidated = true;
           ent.postBreakoutStats = analyzePostBreakoutCandleMetrics(candles5m || [], parentBrk, session, ent.time + 300, '5m') || parentBrk.postBreakoutStats;
           ent.postBreakoutStats1m = analyzePostBreakoutCandleMetrics(candles1m || [], parentBrk, session, ent.time, '1m');
         }
-        ent.fullSignal = buildSignalFromEntry(ent, session, patterns15m, smcContext, macroContext);
+        ent.fullSignal = buildSignalFromEntry(ent, session, patterns15m, smcContext, dirCtx);
       }
     }
 
     const activeSession = sessions.length > 0 ? sessions[sessions.length - 1] : null;
 
-    // Live actionable signals: recent 1m triggers within the last 30 minutes
+    // Live actionable signals: ONLY fresh, unresolved, non-fakeout 1m triggers (last 4m) where live price is STILL outside the ORB range!
     const signals = [];
     if (candles1m && candles1m.length > 0) {
-      const latest1mTime = candles1m[candles1m.length - 1].time;
-      const recentCutoff = latest1mTime - 30 * 60;
+      const latest1mBar = candles1m[candles1m.length - 1];
+      const latest1mTime = latest1mBar.time;
+      const livePrice = latest1mBar.close;
+      const recentCutoff = latest1mTime - 4 * 60;
 
       for (const session of sessions) {
         for (const ent of session.entries1m) {
           if (ent.time < recentCutoff) continue;
+          if (ent.invalidated || ent.resolved) continue;
+
+          // Live tick check: if current forming 1m candle already re-entered the ORB range or crossed SL/TP, invalidate immediately!
+          if (ent.direction === 'long') {
+            if (livePrice <= ent.sl || livePrice >= ent.tp || livePrice < session.orbHigh - session.orbSize * 0.08) {
+              if (livePrice < session.orbHigh - session.orbSize * 0.18) {
+                ent.invalidated = true;
+                const pb = session.breakouts5m.find(b => b.time === ent.breakout5mTime);
+                if (pb) pb.invalidated = true;
+              }
+              continue;
+            }
+          } else {
+            if (livePrice >= ent.sl || livePrice <= ent.tp || livePrice > session.orbLow + session.orbSize * 0.08) {
+              if (livePrice > session.orbLow + session.orbSize * 0.18) {
+                ent.invalidated = true;
+                const pb = session.breakouts5m.find(b => b.time === ent.breakout5mTime);
+                if (pb) pb.invalidated = true;
+              }
+              continue;
+            }
+          }
+
           if (config.strictMacroFilter && ent.p1 && ent.p1.status === 'counter') {
             continue;
           }

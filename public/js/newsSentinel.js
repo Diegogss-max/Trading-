@@ -319,6 +319,17 @@ const NewsSentinel = (function () {
       }
     }
 
+    // Enforce strict coherence between P1 status and displayed Signal Confidence badge:
+    // A signal with P1 = MIXTO ('partial') can NEVER display ALTA ('high'), and P1 = CONTRA ('counter') is capped at BAJA ('low').
+    if (enriched.priorityBreakdown && enriched.priorityBreakdown.p1) {
+      const finalP1Status = enriched.priorityBreakdown.p1.status;
+      if (finalP1Status === 'counter') {
+        enriched.confidence = 'low';
+      } else if (finalP1Status === 'partial' && enriched.confidence === 'high') {
+        enriched.confidence = 'medium';
+      }
+    }
+
     enriched.newsSentinel = {
       volatilityIndex: currentReport.dailyVolatilityIndex,
       regime: currentReport.volatilityRegime,
