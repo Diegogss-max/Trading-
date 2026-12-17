@@ -2704,7 +2704,7 @@
       }
     };
 
-    const ESSENTIAL_PRESET_KEYS = ['ob', 'fvg', 'orbRange'];
+    const ESSENTIAL_PRESET_KEYS = ['ob', 'fvg', 'liq'];
 
     const setLayerGroupState = (keys, nextValue) => {
       for (const k of keys) {
@@ -2733,7 +2733,7 @@
       });
     }
 
-    // Floating quick pill on chart: Activates clean ESSENTIAL preset (OB + FVG + ORB High/Low) instead of cluttering with all 10!
+    // Floating quick pill on chart: Activates clean ESSENTIAL preset (OB + FVG + Liquidez) instead of cluttering with all 10!
     if (chartToggleAllLayersBtn) {
       chartToggleAllLayersBtn.addEventListener('click', () => {
         const anyOn = ALL_VISUAL_LAYER_KEYS.some(k => activeToggles[k]);
