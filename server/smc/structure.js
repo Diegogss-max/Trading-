@@ -150,6 +150,8 @@ function runStructurePass(closedCandles, lookback) {
               time: c.time,
               price: pendingChoch.originLow.price,
               index: i,
+              swingTime: pendingChoch.originLow.time,
+              swingIndex: pendingChoch.originLow.index,
               confirmed: true
             });
             activeLow = null;
@@ -182,6 +184,8 @@ function runStructurePass(closedCandles, lookback) {
               time: c.time,
               price: pendingChoch.originHigh.price,
               index: i,
+              swingTime: pendingChoch.originHigh.time,
+              swingIndex: pendingChoch.originHigh.index,
               confirmed: true
             });
             activeHigh = null;
@@ -211,6 +215,8 @@ function runStructurePass(closedCandles, lookback) {
             closePrice: c.close,
             breakOpen: c.open,
             index: i,
+            swingTime: activeHigh.time,
+            swingIndex: activeHigh.index,
             confirmed: true,
             originLow,
             prevActiveLow
@@ -224,6 +230,8 @@ function runStructurePass(closedCandles, lookback) {
             time: c.time,
             price: activeHigh.price,
             index: i,
+            swingTime: activeHigh.time,
+            swingIndex: activeHigh.index,
             confirmed: true
           });
           if (pendingChoch && pendingChoch.type === 'choch_bullish') {
@@ -262,6 +270,8 @@ function runStructurePass(closedCandles, lookback) {
             closePrice: c.close,
             breakOpen: c.open,
             index: i,
+            swingTime: activeLow.time,
+            swingIndex: activeLow.index,
             confirmed: true,
             originHigh,
             prevActiveHigh
@@ -275,6 +285,8 @@ function runStructurePass(closedCandles, lookback) {
             time: c.time,
             price: activeLow.price,
             index: i,
+            swingTime: activeLow.time,
+            swingIndex: activeLow.index,
             confirmed: true
           });
           if (pendingChoch && pendingChoch.type === 'choch_bearish') {

@@ -127,7 +127,15 @@ const SMC = (function () {
             if (pendingChoch.prevActiveLow && !originBroken) {
               activeLow = pendingChoch.prevActiveLow;
             } else if (originBroken) {
-              bos.push({ type: 'bos_bearish', time: c.time, price: pendingChoch.originLow.price, index: i, confirmed: true });
+              bos.push({
+                type: 'bos_bearish',
+                time: c.time,
+                price: pendingChoch.originLow.price,
+                index: i,
+                swingTime: pendingChoch.originLow.time,
+                swingIndex: pendingChoch.originLow.index,
+                confirmed: true
+              });
               activeLow = null;
             }
             pendingChoch = null;
@@ -153,7 +161,15 @@ const SMC = (function () {
             if (pendingChoch.prevActiveHigh && !originBroken) {
               activeHigh = pendingChoch.prevActiveHigh;
             } else if (originBroken) {
-              bos.push({ type: 'bos_bullish', time: c.time, price: pendingChoch.originHigh.price, index: i, confirmed: true });
+              bos.push({
+                type: 'bos_bullish',
+                time: c.time,
+                price: pendingChoch.originHigh.price,
+                index: i,
+                swingTime: pendingChoch.originHigh.time,
+                swingIndex: pendingChoch.originHigh.index,
+                confirmed: true
+              });
               activeHigh = null;
             }
             pendingChoch = null;
@@ -177,6 +193,8 @@ const SMC = (function () {
               closePrice: c.close,
               breakOpen: c.open,
               index: i,
+              swingTime: activeHigh.time,
+              swingIndex: activeHigh.index,
               confirmed: true,
               originLow,
               prevActiveLow
@@ -185,7 +203,15 @@ const SMC = (function () {
             pendingChoch = chEntry;
             currentTrend = 'bullish';
           } else {
-            bos.push({ type: 'bos_bullish', time: c.time, price: activeHigh.price, index: i, confirmed: true });
+            bos.push({
+              type: 'bos_bullish',
+              time: c.time,
+              price: activeHigh.price,
+              index: i,
+              swingTime: activeHigh.time,
+              swingIndex: activeHigh.index,
+              confirmed: true
+            });
             if (pendingChoch && pendingChoch.type === 'choch_bullish') pendingChoch = null;
             currentTrend = 'bullish';
           }
@@ -215,6 +241,8 @@ const SMC = (function () {
               closePrice: c.close,
               breakOpen: c.open,
               index: i,
+              swingTime: activeLow.time,
+              swingIndex: activeLow.index,
               confirmed: true,
               originHigh,
               prevActiveHigh
@@ -223,7 +251,15 @@ const SMC = (function () {
             pendingChoch = chEntry;
             currentTrend = 'bearish';
           } else {
-            bos.push({ type: 'bos_bearish', time: c.time, price: activeLow.price, index: i, confirmed: true });
+            bos.push({
+              type: 'bos_bearish',
+              time: c.time,
+              price: activeLow.price,
+              index: i,
+              swingTime: activeLow.time,
+              swingIndex: activeLow.index,
+              confirmed: true
+            });
             if (pendingChoch && pendingChoch.type === 'choch_bearish') pendingChoch = null;
             currentTrend = 'bearish';
           }

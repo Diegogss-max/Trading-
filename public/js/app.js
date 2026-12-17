@@ -1210,27 +1210,36 @@
     if (!candles || candles.length === 0) return;
     const lastCandleTime = candles[candles.length - 1].time;
 
-    // BOS markers & lines
+    // BOS markers & lines (drawn leftward from the broken Swing High/Low pivot up to the breakout candle)
     if (activeToggles.bos) {
-      for (const b of (structure.bos || []).slice(-8)) {
-        const endIdx = typeof b.index === 'number' ? Math.min(candles.length - 1, b.index + 8) : candles.length - 1;
-        const endTime = candles[endIdx].time;
-        const line = drawBoundedLine(b.time, endTime, b.price, '#42a5f5', 2, 2, 'BOS');
+      const bosList = (structure.bos || []).slice(-8);
+      bosList.forEach((b, idx) => {
+        let startTime = b.swingTime;
+        if (!startTime || startTime >= b.time) {
+          const startIdx = typeof b.index === 'number' ? Math.max(0, b.index - 8) : 0;
+          startTime = candles[startIdx].time;
+        }
+        const isLatestBos = idx === bosList.length - 1;
+        const line = drawBoundedLine(startTime, b.time, b.price, '#42a5f5', 2, 2, isLatestBos ? 'BOS' : '', isLatestBos);
         if (line) drawnObjects.bos.push(line);
         smcMarkers.push({ time: b.time, position: b.type.includes('bullish') ? 'belowBar' : 'aboveBar', color: '#42a5f5', shape: b.type.includes('bullish') ? 'arrowUp' : 'arrowDown', text: 'BOS' });
-      }
+      });
     }
 
-    // CHoCH markers & lines (Strictly confirmed closed-candle body breaks only)
+    // CHoCH markers & lines (Strictly confirmed closed-candle body breaks, drawn leftward from broken Swing pivot to breakout bar)
     if (activeToggles.choch) {
       const confirmedChochs = (structure.choch || []).filter(c => c.confirmed !== false).slice(-4);
-      for (const c of confirmedChochs) {
-        const endIdx = typeof c.index === 'number' ? Math.min(candles.length - 1, c.index + 8) : candles.length - 1;
-        const endTime = candles[endIdx].time;
-        const line = drawBoundedLine(c.time, endTime, c.price, '#ffa726', 2, 2, 'CHoCH');
+      confirmedChochs.forEach((c, idx) => {
+        let startTime = c.swingTime;
+        if (!startTime || startTime >= c.time) {
+          const startIdx = typeof c.index === 'number' ? Math.max(0, c.index - 8) : 0;
+          startTime = candles[startIdx].time;
+        }
+        const isLatestChoch = idx === confirmedChochs.length - 1;
+        const line = drawBoundedLine(startTime, c.time, c.price, '#ffa726', 2, 2, isLatestChoch ? 'CHoCH' : '', isLatestChoch);
         if (line) drawnObjects.choch.push(line);
         smcMarkers.push({ time: c.time, position: c.type.includes('bullish') ? 'belowBar' : 'aboveBar', color: '#ffa726', shape: c.type.includes('bullish') ? 'arrowUp' : 'arrowDown', text: 'CHoCH' });
-      }
+      });
     }
 
     const liveRefPrice = candles[candles.length - 1].close;
