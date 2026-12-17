@@ -1405,17 +1405,16 @@ body {
 
 /* Smooth expansion and collapse height animation */
 .panel-section > div {
-  max-height: 1000px;
   opacity: 1;
-  overflow: hidden;
-  transition: max-height 0.3s cubic-bezier(0.4, 0, 0.2, 1), 
-              opacity 0.25s ease-out, 
+  overflow: visible;
+  transition: opacity 0.25s ease-out,
               margin-top 0.25s ease-out,
               padding 0.25s ease-out;
 }
 
 .panel-section.collapsed > div {
   max-height: 0 !important;
+  overflow: hidden !important;
   opacity: 0 !important;
   margin-top: 0 !important;
   padding-top: 0 !important;
@@ -2612,7 +2611,7 @@ body {
 .hub-tab-pane {
   display: none;
   flex-direction: column;
-  flex: 1;
+  flex: 1 0 auto;
 }
 
 .hub-tab-pane.active {
@@ -3346,8 +3345,6 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: calc(100vh - 360px);
-  overflow-y: auto;
   padding-right: 2px;
 }
 
@@ -4218,26 +4215,30 @@ body {
   border: 1px solid rgba(255, 215, 0, 0.4);
 }
 
-.btn-dismiss-demo {
+.btn-dismiss-demo,
+.btn-dismiss-signal {
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: var(--text-secondary);
   border-radius: 5px;
-  width: 20px;
-  height: 20px;
-  font-size: 10px;
+  width: 22px;
+  height: 22px;
+  font-size: 11px;
+  font-weight: 700;
   line-height: 1;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
+  transition: all 0.16s ease;
 }
 
-.btn-dismiss-demo:hover {
-  background: rgba(248, 81, 73, 0.2);
+.btn-dismiss-demo:hover,
+.btn-dismiss-signal:hover {
+  background: rgba(248, 81, 73, 0.22);
   color: #ff7b72;
-  border-color: rgba(248, 81, 73, 0.45);
+  border-color: rgba(248, 81, 73, 0.5);
 }
 
 .orb-meter-stat b {
@@ -4618,6 +4619,205 @@ body {
 .btn-jump-chart.is-active:hover {
   background: rgba(248, 81, 73, 0.28);
   color: #fff;
+}
+
+/* =========================================================================
+   LIVE REAL-TIME CHART TAG TRIGGER RADAR & DIFFERENTIATED CHART TAG PILLS
+   ========================================================================= */
+.lab-live-radar-card {
+  background: linear-gradient(145deg, rgba(88, 166, 255, 0.08), rgba(13, 17, 23, 0.92));
+  border: 1px solid rgba(88, 166, 255, 0.35);
+  border-radius: 9px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.lab-radar-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.lab-radar-live-price {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 800;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.06);
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.live-pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #00e676;
+  box-shadow: 0 0 6px #00e676;
+  animation: dotPulse 1.6s ease-in-out infinite;
+}
+
+.lab-ahead-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.lab-ahead-slot {
+  background: rgba(13, 17, 23, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 7px;
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.lab-ahead-slot.is-inside {
+  border-color: rgba(0, 230, 118, 0.55);
+  background: linear-gradient(135deg, rgba(0, 230, 118, 0.11), rgba(13, 17, 23, 0.9));
+}
+
+.lab-ahead-slot-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.lab-ahead-role {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.lab-ahead-none {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.lab-ahead-slot-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lab-ahead-price {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.lab-ahead-slot-sub {
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  line-height: 1.3;
+}
+
+.chart-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: var(--tag-col, #58a6ff);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--tag-col, #58a6ff);
+  border-left-width: 3px;
+  white-space: nowrap;
+}
+
+.lab-dist-pill {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.lab-dist-pill.inside {
+  background: rgba(0, 230, 118, 0.2);
+  color: #00e676;
+}
+
+.lab-dist-pill.above {
+  background: rgba(88, 166, 255, 0.15);
+  color: #58a6ff;
+}
+
+.lab-dist-pill.below {
+  background: rgba(255, 183, 77, 0.15);
+  color: #ffb74d;
+}
+
+.lab-trigger-title-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.lab-trigger-live-pill {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8.5px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.lab-trigger-live-pill.inside {
+  background: rgba(0, 230, 118, 0.2);
+  color: #00e676;
+  border: 1px solid rgba(0, 230, 118, 0.45);
+}
+
+.lab-trigger-live-pill.primary {
+  background: rgba(255, 215, 0, 0.16);
+  color: #ffd700;
+  border: 1px solid rgba(255, 215, 0, 0.4);
+}
+
+.lab-trigger-live-pill.ahead {
+  background: rgba(88, 166, 255, 0.15);
+  color: #58a6ff;
+}
+
+.lab-trigger-live-pill.subtle {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+}
+
+.lab-stat-bar-row.is-ahead-primary {
+  background: rgba(255, 215, 0, 0.06);
+  border: 1px solid rgba(255, 215, 0, 0.28);
+  border-radius: 6px;
+  padding: 5px 7px;
+}
+
+.lab-stat-bar-row.is-ahead-near {
+  background: rgba(88, 166, 255, 0.05);
+  border: 1px solid rgba(88, 166, 255, 0.18);
+  border-radius: 6px;
+  padding: 5px 7px;
 }
 
 

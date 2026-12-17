@@ -445,8 +445,36 @@
     sweep: 'Barrido de Liquidez (Sweep)',
     ob: 'Order Block (OB)',
     fvg: 'Fair Value Gap (FVG)',
-    bos_pd: 'Ruptura Estructural (BOS en Zona)'
+    bos_pd: 'Ruptura Estructural (BOS en Zona)',
+    liq_low: 'LIQ Low (Barrido Liquidez Inf.)',
+    liq_high: 'LIQ High (Barrido Liquidez Sup.)',
+    ob_bull: 'OB Bull (Order Block Alcista)',
+    ob_bear: 'OB Bear (Order Block Bajista)',
+    fvg_bull: 'FVG Bull (Fair Value Gap Alcista)',
+    fvg_bear: 'FVG Bear (Fair Value Gap Bajista)',
+    bos_bull: 'BOS ↑ (Ruptura Alcista)',
+    bos_bear: 'BOS ↓ (Ruptura Bajista)'
   };
+
+  const CHART_TAG_META = {
+    liq_low:  { key: 'liq_low',  tag: 'LIQ Low',  shortDesc: 'Barrido inf. → Long',  color: '#ffd600', direction: 'long',  baseTrigger: 'sweep' },
+    liq_high: { key: 'liq_high', tag: 'LIQ High', shortDesc: 'Barrido sup. → Short', color: '#ffd600', direction: 'short', baseTrigger: 'sweep' },
+    ob_bull:  { key: 'ob_bull',  tag: 'OB Bull',  shortDesc: 'Compra institucional', color: '#00e676', direction: 'long',  baseTrigger: 'ob' },
+    ob_bear:  { key: 'ob_bear',  tag: 'OB Bear',  shortDesc: 'Venta institucional',  color: '#ff1744', direction: 'short', baseTrigger: 'ob' },
+    fvg_bull: { key: 'fvg_bull', tag: 'FVG Bull', shortDesc: 'Imbalance alcista',    color: '#ce93d8', direction: 'long',  baseTrigger: 'fvg' },
+    fvg_bear: { key: 'fvg_bear', tag: 'FVG Bear', shortDesc: 'Imbalance bajista',    color: '#ffb74d', direction: 'short', baseTrigger: 'fvg' },
+    bos_bull: { key: 'bos_bull', tag: 'BOS ↑',    shortDesc: 'Continuación alcista', color: '#42a5f5', direction: 'long',  baseTrigger: 'bos_pd' },
+    bos_bear: { key: 'bos_bear', tag: 'BOS ↓',    shortDesc: 'Continuación bajista', color: '#42a5f5', direction: 'short', baseTrigger: 'bos_pd' }
+  };
+
+  function resolveChartTriggerKey(trigger, direction) {
+    const isLong = direction === 'long';
+    if (trigger === 'sweep') return isLong ? 'liq_low' : 'liq_high';
+    if (trigger === 'ob') return isLong ? 'ob_bull' : 'ob_bear';
+    if (trigger === 'fvg') return isLong ? 'fvg_bull' : 'fvg_bear';
+    if (trigger === 'bos_pd') return isLong ? 'bos_bull' : 'bos_bear';
+    return trigger;
+  }
 
   /**
    * Precomputes bar states once per 1,000-candle series so both Playbook Diagnostics
@@ -627,10 +655,14 @@
                 const rr = risk > 0 ? (scaledTarget - bar.close) / risk : 0;
 
                 if (rr >= p.minRR && risk / bar.close <= 0.035) {
+                  const chartTrigger = resolveChartTriggerKey(trigger, 'long');
+                  const tagInfo = CHART_TAG_META[chartTrigger];
                   openTrade = {
                     type: 'long',
                     trigger,
-                    triggerLabel: TRIGGER_LABELS[trigger] || trigger,
+                    chartTrigger,
+                    chartTag: tagInfo ? tagInfo.tag : trigger,
+                    triggerLabel: TRIGGER_LABELS[chartTrigger] || TRIGGER_LABELS[trigger] || trigger,
                     sessionBucket: sched.bucket.id,
                     sessionLabel: sched.bucket.label,
                     inKillzone: sched.inKillzone,
@@ -697,10 +729,14 @@
                 const rr = risk > 0 ? (bar.close - scaledTarget) / risk : 0;
 
                 if (rr >= p.minRR && risk / bar.close <= 0.035) {
+                  const chartTrigger = resolveChartTriggerKey(trigger, 'short');
+                  const tagInfo = CHART_TAG_META[chartTrigger];
                   openTrade = {
                     type: 'short',
                     trigger,
-                    triggerLabel: TRIGGER_LABELS[trigger] || trigger,
+                    chartTrigger,
+                    chartTag: tagInfo ? tagInfo.tag : trigger,
+                    triggerLabel: TRIGGER_LABELS[chartTrigger] || TRIGGER_LABELS[trigger] || trigger,
                     sessionBucket: sched.bucket.id,
                     sessionLabel: sched.bucket.label,
                     inKillzone: sched.inKillzone,
@@ -829,13 +865,156 @@
    * 4. Direction Bias (LONG vs SHORT recent hit rate)
    * 5. Clear Actionable Checklist for the Trader right now
    */
-  function buildLiveMarketEvidence(closed, cache, allDiscoveryTrades, timeframe) {
+  /**
+   * Scans unmitigated active levels on the chart (from live SMC context or causal bar history)
+   * relative to live currentPrice so we know in real-time which chart label (OB Bull, OB Bear,
+   * FVG Bull, FVG Bear, LIQ High, LIQ Low, BOS) is directly ahead / active right now.
+   */
+  function evaluateAheadLevels(currentPrice, liveLevels, closed, cache) {
+    if (!currentPrice || currentPrice <= 0) {
+      return { nearest: null, nearestAbove: null, nearestBelow: null, activeZone: null, byKey: {}, all: [] };
+    }
+
+    const candidates = [];
+
+    const pushCandidate = (key, top, bottom, refPrice) => {
+      const meta = CHART_TAG_META[key];
+      if (!meta) return;
+      const hi = Math.max(top, bottom);
+      const lo = Math.min(top, bottom);
+      let dist = 0;
+      let side = 'inside';
+      if (currentPrice > hi) {
+        dist = currentPrice - hi;
+        side = 'below'; // level is below current price (ahead if price drops)
+      } else if (currentPrice < lo) {
+        dist = lo - currentPrice;
+        side = 'above'; // level is above current price (ahead if price rises)
+      } else {
+        dist = 0;
+        side = 'inside';
+      }
+      const distPct = Number(((dist / currentPrice) * 100).toFixed(2));
+      candidates.push({
+        key,
+        tag: meta.tag,
+        color: meta.color,
+        direction: meta.direction,
+        price: refPrice || (side === 'below' ? hi : side === 'above' ? lo : (hi + lo) / 2),
+        top: hi,
+        bottom: lo,
+        dist,
+        distPct,
+        side
+      });
+    };
+
+    if (liveLevels && (liveLevels.obs || liveLevels.fvgs || liveLevels.liquidity || liveLevels.structure)) {
+      for (const ob of (liveLevels.obs || []).slice(-8)) {
+        const key = ob.type === 'ob_bullish' ? 'ob_bull' : 'ob_bear';
+        pushCandidate(key, ob.top, ob.bottom);
+      }
+      for (const fvg of (liveLevels.fvgs || []).slice(-8)) {
+        const key = fvg.type === 'fvg_bullish' ? 'fvg_bull' : 'fvg_bear';
+        pushCandidate(key, fvg.top, fvg.bottom);
+      }
+      for (const liq of (liveLevels.liquidity || []).slice(-10)) {
+        const isHigh = liq.type && liq.type.includes('high');
+        const key = isHigh ? 'liq_high' : 'liq_low';
+        pushCandidate(key, liq.price, liq.price, liq.price);
+      }
+      const st = liveLevels.structure;
+      if (st) {
+        const shs = st.swingHighs || [];
+        const sls = st.swingLows || [];
+        if (shs.length > 0) {
+          const lastSH = shs[shs.length - 1];
+          if (lastSH.price >= currentPrice * 0.997) {
+            pushCandidate('bos_bull', lastSH.price, lastSH.price, lastSH.price);
+          }
+        }
+        if (sls.length > 0) {
+          const lastSL = sls[sls.length - 1];
+          if (lastSL.price <= currentPrice * 1.003) {
+            pushCandidate('bos_bear', lastSL.price, lastSL.price, lastSL.price);
+          }
+        }
+      }
+    } else if (closed && closed.length > 40 && cache) {
+      // Fallback causal scan on closed candles (e.g. server-side or before liveLevels passed)
+      const idx = closed.length - 1;
+      const st = cache.states[idx];
+      const avgR = (cache.atr && cache.atr[idx]) || 1;
+      const poiStart = Math.max(3, idx - 50);
+      for (let p = idx - 2; p >= poiStart; p--) {
+        const cp = closed[p];
+        const next1 = closed[p + 1];
+        const next2 = closed[p + 2];
+        if (next2.low > cp.high && (next2.low - cp.high) >= avgR * 0.28) {
+          let mit = false;
+          for (let m = p + 3; m <= idx; m++) { if (closed[m].low < cp.high) { mit = true; break; } }
+          if (!mit) pushCandidate('fvg_bull', next2.low, cp.high);
+        }
+        if (next2.high < cp.low && (cp.low - next2.high) >= avgR * 0.28) {
+          let mit = false;
+          for (let m = p + 3; m <= idx; m++) { if (closed[m].high > cp.low) { mit = true; break; } }
+          if (!mit) pushCandidate('fvg_bear', cp.low, next2.high);
+        }
+        if (cp.close < cp.open && next1.close > next1.open && (next2.close - cp.low) > avgR * 1.5) {
+          let brk = false;
+          for (let m = p + 2; m <= idx; m++) { if (closed[m].close < cp.low) { brk = true; break; } }
+          if (!brk) pushCandidate('ob_bull', cp.open, cp.low);
+        }
+        if (cp.close > cp.open && next1.close < next1.open && (cp.high - next2.close) > avgR * 1.5) {
+          let brk = false;
+          for (let m = p + 2; m <= idx; m++) { if (closed[m].close > cp.high) { brk = true; break; } }
+          if (!brk) pushCandidate('ob_bear', cp.high, cp.open);
+        }
+      }
+      if (st) {
+        for (const sh of (st.swingHighs || []).slice(-4)) {
+          if (sh.price > currentPrice) pushCandidate('liq_high', sh.price, sh.price, sh.price);
+        }
+        for (const sl of (st.swingLows || []).slice(-4)) {
+          if (sl.price < currentPrice) pushCandidate('liq_low', sl.price, sl.price, sl.price);
+        }
+      }
+    }
+
+    candidates.sort((a, b) => a.dist - b.dist);
+
+    const byKey = {};
+    for (const c of candidates) {
+      if (!byKey[c.key] || c.dist < byKey[c.key].dist) {
+        byKey[c.key] = c;
+      }
+    }
+
+    const activeZone = candidates.find(c => c.side === 'inside') || null;
+    const nearestAbove = candidates.find(c => c.side === 'above') || null;
+    const nearestBelow = candidates.find(c => c.side === 'below') || null;
+    const nearest = activeZone || candidates[0] || null;
+
+    return {
+      currentPrice,
+      activeZone,
+      nearest,
+      nearestAbove,
+      nearestBelow,
+      byKey,
+      all: candidates.slice(0, 10)
+    };
+  }
+
+  function buildLiveMarketEvidence(closed, cache, allDiscoveryTrades, timeframe, liveOptions = {}) {
     if (!closed || closed.length < 120 || !cache || !cache.states) return null;
 
     const lastIdx = closed.length - 1;
     const lastBar = closed[lastIdx];
+    const currentPrice = Number(liveOptions.currentPrice) > 0 ? Number(liveOptions.currentPrice) : lastBar.close;
     const nowState = cache.states[lastIdx] || evaluateBarState(closed, lastIdx, cache.ema50, cache.ema200, cache.atr);
     const nowSession = classifySessionBucket(lastBar.time);
+    const aheadRadar = evaluateAheadLevels(currentPrice, liveOptions.liveLevels || null, closed, cache);
 
     // 1. Current Market Fingerprint
     const trendTxt = nowState.swingTrend === 'bullish' ? 'Alcista' : nowState.swingTrend === 'bearish' ? 'Bajista' : 'Lateral';
@@ -902,23 +1081,52 @@
     const bearFollowPct = matchingBars > 0 ? Math.round((bearishFollowCount / matchingBars) * 100) : 50;
     const meanExcursionPct = matchingBars > 0 ? Number((avgFavMovePct / matchingBars).toFixed(2)) : 0;
 
-    // 4. POI Trigger Playbook Breakdown (Sweep vs OB vs FVG vs BOS)
-    const triggerKeys = ['sweep', 'ob', 'fvg', 'bos_pd'];
-    const triggerBreakdown = triggerKeys.map(key => {
-      const subset = allDiscoveryTrades.filter(t => t.trigger === key);
+    // 4. POI Trigger Playbook Breakdown using exact Chart Tag Labels:
+    //    LIQ High, LIQ Low, OB Bull, OB Bear, FVG Bull, FVG Bear, BOS ↑, BOS ↓
+    const chartTriggerKeys = ['liq_low', 'liq_high', 'ob_bull', 'ob_bear', 'fvg_bull', 'fvg_bear', 'bos_bull', 'bos_bear'];
+    const nearestKey = aheadRadar.nearest ? aheadRadar.nearest.key : null;
+    const nearestAboveKey = aheadRadar.nearestAbove ? aheadRadar.nearestAbove.key : null;
+    const nearestBelowKey = aheadRadar.nearestBelow ? aheadRadar.nearestBelow.key : null;
+
+    const triggerBreakdown = chartTriggerKeys.map(key => {
+      const meta = CHART_TAG_META[key];
+      const subset = allDiscoveryTrades.filter(t => (t.chartTrigger || resolveChartTriggerKey(t.trigger, t.type)) === key);
       const m = computeMetrics(subset);
+      const liveLevel = aheadRadar.byKey[key] || null;
+      const isPrimaryAhead = nearestKey === key || (liveLevel && liveLevel.side === 'inside');
+      const isImmediateAhead = isPrimaryAhead || nearestAboveKey === key || nearestBelowKey === key;
+
       return {
         id: key,
-        label: TRIGGER_LABELS[key],
+        tag: meta.tag,
+        shortDesc: meta.shortDesc,
+        color: meta.color,
+        direction: meta.direction,
+        label: TRIGGER_LABELS[key] || meta.tag,
         trades: m.totalTrades,
         wins: m.wins,
         losses: m.losses,
         winRate: m.winRate,
         avgR: m.expectancyR,
         profitFactor: m.profitFactor,
+        liveLevel,
+        isPrimaryAhead: !!isPrimaryAhead,
+        isImmediateAhead: !!isImmediateAhead,
         status: m.totalTrades < 2 ? 'low_sample' : (m.winRate >= 54 || m.expectancyR >= 0.25) ? 'strong' : m.expectancyR > 0 ? 'moderate' : 'weak'
       };
-    }).sort((a, b) => (b.avgR - a.avgR) || (b.winRate - a.winRate));
+    }).sort((a, b) => {
+      // Pin currently active / directly ahead levels at the top so the list updates dynamically in real-time!
+      if (a.isPrimaryAhead !== b.isPrimaryAhead) return a.isPrimaryAhead ? -1 : 1;
+      if (a.isImmediateAhead !== b.isImmediateAhead) return a.isImmediateAhead ? -1 : 1;
+      const aDist = a.liveLevel ? a.liveLevel.distPct : 999;
+      const bDist = b.liveLevel ? b.liveLevel.distPct : 999;
+      if (a.liveLevel && !b.liveLevel) return -1;
+      if (!a.liveLevel && b.liveLevel) return 1;
+      if (Math.abs(aDist - bDist) < 0.25) {
+        return (b.avgR - a.avgR) || (b.winRate - a.winRate);
+      }
+      return (b.avgR - a.avgR) || (b.winRate - a.winRate);
+    });
 
     // 5. Session / Horario Breakdown
     const sessionDefs = [
@@ -1058,6 +1266,7 @@
         long: { trades: longStats.totalTrades, winRate: longStats.winRate, avgR: longStats.expectancyR },
         short: { trades: shortStats.totalTrades, winRate: shortStats.winRate, avgR: shortStats.expectancyR }
       },
+      aheadRadar,
       triggerBreakdown,
       sessionBreakdown
     };
@@ -1211,7 +1420,11 @@
       ? discoverySim.trades
       : (baselineSim ? baselineSim.trades : []);
 
-    report.liveEvidence = buildLiveMarketEvidence(closed, cache, evidencePool, timeframe);
+    report.liveEvidence = buildLiveMarketEvidence(closed, cache, evidencePool, timeframe, {
+      currentPrice: options.currentPrice,
+      liveLevels: options.liveLevels
+    });
+    report._evidencePool = evidencePool;
 
     if (typeof localStorage !== 'undefined') {
       try {
@@ -1427,10 +1640,12 @@
   return {
     BASELINE_RULES,
     TRIGGER_LABELS,
+    CHART_TAG_META,
     getHypothesisCatalog,
     simulateHypothesis,
     computeMetrics,
     analyzeAndLearn,
+    evaluateAheadLevels,
     buildLiveMarketEvidence,
     runSuite,
     getLearnedProfile,

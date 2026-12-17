@@ -665,13 +665,27 @@
         }
       }
 
-      if (tf === currentTimeframe) {
+        if (tf === currentTimeframe) {
         candleSeries.update(candle);
         updatePriceDisplay(candle);
         drawMyTrades(candle.close);
         if (shouldRunAnalysis) {
           _lastIntrabarAnalysis[tf] = nowMs;
           runAnalysis(tf);
+        } else {
+          refreshLiveAnalysisAheadRadar(candle.close);
+        }
+        if (candle.closed && ['5m', '15m', '1h', '4h'].includes(tf)) {
+          const sbSel = document.getElementById('btSidebarTfSelect');
+          if (!sbSel || sbSel.value === tf) {
+            executeBacktestSuite(tf);
+          }
+        }
+      } else if (_lastBacktestReport && tf === _lastBacktestReport.timeframe) {
+        if (candle.closed) {
+          executeBacktestSuite(tf);
+        } else {
+          refreshLiveAnalysisAheadRadar(candle.close);
         }
       }
 
@@ -979,6 +993,12 @@
 
     drawAnalysis(structure, obs, fvgs, liquidity, pd, finalSmcSignals, orbResult);
     updatePanel(structure, obs, fvgs, liquidity, pd, finalSmcSignals, volume, session, htfTrend, signals, orbResult);
+
+    // Keep live SMC levels cached per timeframe and dynamically update the Analysis tab's "Ahead Radar" & trigger ranking in real time
+    _liveLevelsByTf[tf] = { structure, obs, fvgs, liquidity, pd };
+    if (_lastBacktestReport && _lastBacktestReport.timeframe === tf && candles.length > 0) {
+      refreshLiveAnalysisAheadRadar(candles[candles.length - 1].close);
+    }
   }
 
   function drawBoundedLine(startTime, endTime, price, color, width, style, title = '', lastValueVisible = true) {
@@ -1311,15 +1331,6 @@
               shape: isLong ? 'arrowUp' : 'arrowDown',
               text: `🎯 ORB 1m ${isLong ? 'LONG' : 'SHORT'} [${p1Badge}]`
             });
-
-            if (isLatestDay) {
-              drawnObjects.orbSignals.push(candleSeries.createPriceLine({
-                price: ent.tp, color: '#00e5ff', lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: '✓ ORB TP'
-              }));
-              drawnObjects.orbSignals.push(candleSeries.createPriceLine({
-                price: ent.sl, color: '#ff4081', lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: '✗ ORB SL'
-              }));
-            }
           }
         }
       });
@@ -1908,7 +1919,7 @@
             <div class="signal-header-right">
               <span class="signal-age-pill" data-role="sig-age">${s.timeframe} · ${ageStr}</span>
               <span class="signal-confidence ${confLevel}">${confLabelEs}</span>
-              ${s.isDemo ? `<button type="button" class="btn-dismiss-demo" onclick="dismissDemoSignal('${s.id}')" title="Quitar señal de prueba">✕</button>` : ''}
+              <button type="button" class="btn-dismiss-signal" onclick="dismissSignal('${s.id}', event)" title="Descartar esta señal">✕</button>
             </div>
           </div>
 
@@ -2641,13 +2652,15 @@
     }
   }
 
-  // Handle user entry via Custom Dark Modal
-  window.dismissDemoSignal = function (signalId) {
+  // Handle dismissing any active signal (regular or demo) so user can discard setups they don't want
+  window.dismissSignal = function (signalId, ev) {
+    if (ev) ev.stopPropagation();
     if (typeof SignalTracker !== 'undefined' && SignalTracker.removeSignal) {
-      SignalTracker.removeSignal(signalId);
-      renderTracker();
+      SignalTracker.removeSignal(signalId, { rememberDismiss: true });
+      renderTracker({ forceFull: true });
     }
   };
+  window.dismissDemoSignal = window.dismissSignal;
 
   let _demoToggleIdx = 0;
   window.triggerDemoSignal = function (ev) {
@@ -3623,6 +3636,78 @@
   let _lastBacktestReport = null;
   let _customHypothesesList = [];
   let _inspectedLabTrade = null;
+  const _liveLevelsByTf = {};
+  let _lastLiveRadarUpdateMs = 0;
+
+  function buildLiveLevelsForTf(targetTf) {
+    if (_liveLevelsByTf[targetTf]) return _liveLevelsByTf[targetTf];
+    const cArr = candleData[targetTf];
+    if (!cArr || cArr.length < 50 || typeof SMC === 'undefined') return null;
+    const st = SMC.analyzeStructure(cArr);
+    const lvls = {
+      structure: st,
+      obs: SMC.detectOrderBlocks(cArr, st),
+      fvgs: SMC.detectFVG(cArr),
+      liquidity: SMC.detectLiquidity(cArr, st),
+      pd: SMC.calculatePremiumDiscount(cArr, st)
+    };
+    _liveLevelsByTf[targetTf] = lvls;
+    return lvls;
+  }
+
+  function refreshLiveAnalysisAheadRadar(livePrice) {
+    if (!_lastBacktestReport || !_lastBacktestReport.liveEvidence || typeof BacktestLab === 'undefined' || !BacktestLab.evaluateAheadLevels) {
+      return;
+    }
+    const nowMs = Date.now();
+    if (nowMs - _lastLiveRadarUpdateMs < 900) return;
+    _lastLiveRadarUpdateMs = nowMs;
+
+    const targetTf = _lastBacktestReport.timeframe || '15m';
+    const tfCandles = candleData[targetTf] || [];
+    const price = Number(livePrice) > 0
+      ? Number(livePrice)
+      : (tfCandles.length > 0 ? tfCandles[tfCandles.length - 1].close : 0);
+    if (!price) return;
+
+    const liveLevels = buildLiveLevelsForTf(targetTf);
+    const radar = BacktestLab.evaluateAheadLevels(price, liveLevels, null, null);
+    const ev = _lastBacktestReport.liveEvidence;
+    ev.aheadRadar = radar;
+
+    const nearestKey = radar.nearest ? radar.nearest.key : null;
+    const nearestAboveKey = radar.nearestAbove ? radar.nearestAbove.key : null;
+    const nearestBelowKey = radar.nearestBelow ? radar.nearestBelow.key : null;
+
+    if (Array.isArray(ev.triggerBreakdown)) {
+      ev.triggerBreakdown.forEach(tr => {
+        const lvl = radar.byKey[tr.id] || null;
+        tr.liveLevel = lvl;
+        tr.isPrimaryAhead = nearestKey === tr.id || !!(lvl && lvl.side === 'inside');
+        tr.isImmediateAhead = tr.isPrimaryAhead || nearestAboveKey === tr.id || nearestBelowKey === tr.id;
+      });
+
+      ev.triggerBreakdown.sort((a, b) => {
+        if (a.isPrimaryAhead !== b.isPrimaryAhead) return a.isPrimaryAhead ? -1 : 1;
+        if (a.isImmediateAhead !== b.isImmediateAhead) return a.isImmediateAhead ? -1 : 1;
+        if (a.liveLevel && !b.liveLevel) return -1;
+        if (!a.liveLevel && b.liveLevel) return 1;
+        return (b.avgR - a.avgR) || (b.winRate - a.winRate);
+      });
+    }
+
+    // Fast DOM update of the Live Radar & Trigger Playbook inside Analysis tab (and modal if open)
+    const radarWrap = document.getElementById('labLiveRadarMount');
+    if (radarWrap) radarWrap.innerHTML = buildAheadRadarCardHtml(ev, targetTf);
+    const trigWrap = document.getElementById('labLiveTriggersMount');
+    if (trigWrap) trigWrap.innerHTML = buildSidebarTriggersRowsHtml(ev);
+
+    const modalOverlay = document.getElementById('labModalOverlay');
+    if (modalOverlay && modalOverlay.classList.contains('visible')) {
+      const modalTrigBody = document.getElementById('labModalTriggersTbody');
+      if (modalTrigBody) modalTrigBody.innerHTML = buildModalTriggersRowsHtml(ev);
+    }
+  }
 
   function renderNewsSentinelUI() {
     if (typeof NewsSentinel === 'undefined') return;
@@ -3789,9 +3874,14 @@
 
     await new Promise(r => setTimeout(r, 20));
 
+    const liveLevels = buildLiveLevelsForTf(targetTf);
+    const currentPrice = candles && candles.length > 0 ? candles[candles.length - 1].close : 0;
+
     const report = BacktestLab.runSuite(candles, {
       timeframe: targetTf,
-      customHypotheses: _customHypothesesList
+      customHypotheses: _customHypothesesList,
+      currentPrice,
+      liveLevels
     });
     _lastBacktestReport = report;
 
@@ -3919,6 +4009,138 @@
     }
   };
 
+  function buildAheadRadarCardHtml(ev, tfLabel) {
+    const radar = ev && ev.aheadRadar ? ev.aheadRadar : null;
+    if (!radar || !radar.currentPrice) return '';
+
+    const getTriggerWR = (key) => {
+      const found = (ev.triggerBreakdown || []).find(t => t.id === key);
+      if (!found || found.trades < 1) return 'Sin muestra';
+      return `${found.winRate}% acierto (${found.wins}/${found.trades})`;
+    };
+
+    const fmtLevelLine = (item, roleLabel) => {
+      if (!item) {
+        return `
+          <div class="lab-ahead-slot is-empty">
+            <span class="lab-ahead-role">${roleLabel}</span>
+            <span class="lab-ahead-none">Sin nivel cercano detectado</span>
+          </div>
+        `;
+      }
+      const priceSpan = Math.abs(item.top - item.bottom) > 0.5
+        ? `$${fp(item.bottom)} – $${fp(item.top)}`
+        : `$${fp(item.price)}`;
+      const distBadge = item.side === 'inside'
+        ? '<span class="lab-dist-pill inside">⚡ EN ZONA AHORA</span>'
+        : `<span class="lab-dist-pill ${item.side}">${item.side === 'above' ? '↑' : '↓'} a ${item.distPct}% ($${fp(item.dist)})</span>`;
+      const wrInfo = getTriggerWR(item.key);
+
+      return `
+        <div class="lab-ahead-slot ${item.side === 'inside' ? 'is-inside' : ''}">
+          <div class="lab-ahead-slot-top">
+            <span class="lab-ahead-role">${roleLabel}</span>
+            ${distBadge}
+          </div>
+          <div class="lab-ahead-slot-main">
+            <span class="chart-tag-pill" style="--tag-col:${item.color};">${item.tag}</span>
+            <span class="lab-ahead-price">${priceSpan}</span>
+          </div>
+          <div class="lab-ahead-slot-sub">Estadística de <b>${item.tag}</b> en ${tfLabel}: <b>${wrInfo}</b></div>
+        </div>
+      `;
+    };
+
+    return `
+      <div class="lab-live-radar-card">
+        <div class="lab-radar-header">
+          <span>📡 <b>EN VIVO:</b> Niveles por delante (${tfLabel})</span>
+          <span class="lab-radar-live-price"><span class="live-pulse-dot"></span>$${fp(radar.currentPrice)}</span>
+        </div>
+        ${radar.activeZone ? fmtLevelLine(radar.activeZone, '🎯 Precio tocando ahora mismo') : ''}
+        <div class="lab-ahead-grid">
+          ${fmtLevelLine(radar.nearestAbove, '🔼 Por arriba (si sube)')}
+          ${fmtLevelLine(radar.nearestBelow, '🔽 Por abajo (si cae)')}
+        </div>
+      </div>
+    `;
+  }
+
+  function buildSidebarTriggersRowsHtml(ev) {
+    return (ev.triggerBreakdown || []).map(tr => {
+      const barColor = tr.trades < 2 ? '#484f58' : tr.winRate >= 55 ? '#00e676' : tr.winRate >= 45 ? '#ffd700' : '#ff7b72';
+      const badgeTxt = tr.trades < 2
+        ? (tr.trades === 1 ? `${tr.winRate}% (1/1)` : '0 casos')
+        : `${tr.winRate}% (${tr.wins}/${tr.trades})`;
+      const tagCol = tr.color || '#58a6ff';
+
+      let liveAheadPill = '';
+      if (tr.liveLevel) {
+        if (tr.liveLevel.side === 'inside') {
+          liveAheadPill = `<span class="lab-trigger-live-pill inside">⚡ ACTIVO AHORA</span>`;
+        } else if (tr.isPrimaryAhead) {
+          liveAheadPill = `<span class="lab-trigger-live-pill primary">${tr.liveLevel.side === 'above' ? '↑' : '↓'} MÁS CERCANO (${tr.liveLevel.distPct}%)</span>`;
+        } else if (tr.isImmediateAhead) {
+          liveAheadPill = `<span class="lab-trigger-live-pill ahead">${tr.liveLevel.side === 'above' ? '↑ Arriba' : '↓ Abajo'} (${tr.liveLevel.distPct}%)</span>`;
+        } else {
+          liveAheadPill = `<span class="lab-trigger-live-pill subtle">${tr.liveLevel.side === 'above' ? '↑' : '↓'} ${tr.liveLevel.distPct}%</span>`;
+        }
+      }
+
+      return `
+        <div class="lab-stat-bar-row ${tr.isPrimaryAhead ? 'is-ahead-primary' : tr.isImmediateAhead ? 'is-ahead-near' : ''}">
+          <div class="lab-stat-bar-top">
+            <div class="lab-trigger-title-cluster">
+              <span class="chart-tag-pill" style="--tag-col:${tagCol};">${tr.tag || tr.label}</span>
+              ${liveAheadPill}
+            </div>
+            <b style="color:${barColor};">${badgeTxt}</b>
+          </div>
+          <div class="lab-stat-bar-track">
+            <div class="lab-stat-bar-fill" style="width:${Math.max(5, Math.min(100, tr.winRate))}%;background:${barColor};"></div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function buildModalTriggersRowsHtml(ev) {
+    return (ev.triggerBreakdown || []).map(tr => {
+      const col = tr.trades < 2 ? 'var(--text-muted)' : tr.winRate >= 55 ? '#00e676' : tr.winRate >= 45 ? '#ffd700' : '#ff7b72';
+      const tagCol = tr.color || '#58a6ff';
+      const advice = tr.trades < 2
+        ? 'Pocas apariciones recientes'
+        : tr.avgR >= 0.25
+        ? '🟢 Confiable — Priorizar en tu análisis'
+        : tr.avgR > 0
+        ? '🟡 Rentable con confirmación'
+        : '🔴 Falla frecuente — Exigir más confluencia';
+
+      let liveAheadTxt = '<span style="color:var(--text-muted);font-size:11px;">Sin nivel activo cerca</span>';
+      if (tr.liveLevel) {
+        if (tr.liveLevel.side === 'inside') {
+          liveAheadTxt = `<span class="lab-trigger-live-pill inside">⚡ EN ZONA ($${fp(tr.liveLevel.price)})</span>`;
+        } else {
+          liveAheadTxt = `<span class="lab-trigger-live-pill ${tr.isImmediateAhead ? 'ahead' : 'subtle'}">${tr.liveLevel.side === 'above' ? '↑ Arriba' : '↓ Abajo'} a ${tr.liveLevel.distPct}% ($${fp(tr.liveLevel.price)})</span>`;
+        }
+      }
+
+      return `
+        <tr style="${tr.isPrimaryAhead ? 'background:rgba(88, 166, 255, 0.08);' : ''}">
+          <td>
+            <span class="chart-tag-pill" style="--tag-col:${tagCol};">${tr.tag || tr.label}</span>
+            <div style="font-size:10px;color:var(--text-muted);margin-top:2px;">${tr.shortDesc || tr.label}</div>
+          </td>
+          <td>${liveAheadTxt}</td>
+          <td class="mono-cell">${tr.trades} (${tr.wins}G / ${tr.losses}P)</td>
+          <td class="mono-cell" style="color:${col};font-weight:700;">${tr.trades > 0 ? tr.winRate + '%' : '--'}</td>
+          <td class="mono-cell" style="color:${tr.avgR > 0 ? '#00e676' : tr.trades > 0 ? '#ff7b72' : 'var(--text-muted)'};">${tr.trades > 0 ? (tr.avgR >= 0 ? '+' : '') + tr.avgR + 'R' : '--'}</td>
+          <td style="font-size:11px;color:var(--text-secondary);">${advice}</td>
+        </tr>
+      `;
+    }).join('');
+  }
+
   function renderBacktestResults(report) {
     const sidebarContainer = document.getElementById('btSidebarResultsList');
     const modalContainer = document.getElementById('labModalResultsContainer');
@@ -3964,21 +4186,8 @@
     // 1. SIDEBAR VIEW: Clear, Actionable Live Analytical Assistant
     // =========================================================================
     if (sidebarContainer) {
-      const triggersHtml = ev.triggerBreakdown.map(tr => {
-        const barColor = tr.trades < 2 ? '#484f58' : tr.winRate >= 55 ? '#00e676' : tr.winRate >= 45 ? '#ffd700' : '#ff7b72';
-        const badgeTxt = tr.trades < 2 ? 'Pocas muestras' : `${tr.winRate}% (${tr.wins}/${tr.trades})`;
-        return `
-          <div class="lab-stat-bar-row">
-            <div class="lab-stat-bar-top">
-              <span>${tr.label}</span>
-              <b style="color:${barColor};">${badgeTxt}</b>
-            </div>
-            <div class="lab-stat-bar-track">
-              <div class="lab-stat-bar-fill" style="width:${Math.max(6, Math.min(100, tr.winRate))}%;background:${barColor};"></div>
-            </div>
-          </div>
-        `;
-      }).join('');
+      const aheadRadarHtml = buildAheadRadarCardHtml(ev, report.timeframe);
+      const triggersHtml = buildSidebarTriggersRowsHtml(ev);
 
       const recentCasesMini = (ev.analogues.recentTrades || []).slice(0, 4).map((t, idx) => {
         const isWin = t.result === 'win';
@@ -3987,11 +4196,12 @@
           _inspectedLabTrade.entryTime === t.entryTime &&
           _inspectedLabTrade.type === t.type &&
           _inspectedLabTrade.timeframe === report.timeframe;
+        const caseTag = t.chartTag || t.triggerLabel.split(' (')[0];
         return `
           <div class="lab-case-mini-row ${isCurrentlyInspected ? 'is-inspected' : ''}">
             <div>
               <span class="lab-case-dir ${t.type}">${t.type === 'long' ? '↑ LONG' : '↓ SHORT'}</span>
-              <span style="font-size:10.5px;color:var(--text-secondary);">${t.triggerLabel.split(' (')[0]}</span>
+              <span style="font-size:10.5px;font-weight:700;color:var(--text-primary);">${caseTag}</span>
               <div style="font-size:9.5px;color:var(--text-muted);">${t.entryTimeCL} CL · $${fp(t.entry)}</div>
             </div>
             <div style="display:flex;align-items:center;gap:6px;">
@@ -4020,6 +4230,15 @@
       ` : '';
 
       sidebarContainer.innerHTML = `
+        <!-- Live Real-Time Ahead Levels Radar -->
+        <div id="labLiveRadarMount">${aheadRadarHtml}</div>
+
+        <!-- Which SMC Chart Label Trigger is ACTUALLY working right now (Live-sorted by level ahead!) -->
+        <div class="lab-playbook-card">
+          <div class="lab-card-subtitle">🎯 ¿Qué gatillo está funcionando más en ${report.timeframe}? <span style="font-size:9.5px;font-weight:500;color:var(--text-muted);">(En vivo según nivel por delante)</span></div>
+          <div id="labLiveTriggersMount">${triggersHtml}</div>
+        </div>
+
         <!-- Verdict Card for RIGHT NOW -->
         <div class="lab-verdict-card ${postureClass}">
           <div class="lab-verdict-kicker">
@@ -4036,12 +4255,6 @@
           <ul class="lab-action-list">
             ${ev.verdict.actionBullets.map(b => `<li>${b}</li>`).join('')}
           </ul>
-        </div>
-
-        <!-- Which SMC Trigger is ACTUALLY working right now -->
-        <div class="lab-playbook-card">
-          <div class="lab-card-subtitle">🎯 ¿Qué gatillo está acertando más en ${report.timeframe}?</div>
-          ${triggersHtml}
         </div>
 
         <!-- Verifiable Past Setups on Chart -->
@@ -4063,25 +4276,7 @@
     // 2. FULL MODAL VIEW: Complete Statistical Playbook + Chart Jumps + Plain Filters
     // =========================================================================
     if (modalContainer) {
-      const triggerRowsHtml = ev.triggerBreakdown.map(tr => {
-        const col = tr.trades < 2 ? 'var(--text-muted)' : tr.winRate >= 55 ? '#00e676' : tr.winRate >= 45 ? '#ffd700' : '#ff7b72';
-        const advice = tr.trades < 2
-          ? 'Pocas apariciones recientes'
-          : tr.avgR >= 0.25
-          ? '🟢 Confiable — Priorizar en tu análisis'
-          : tr.avgR > 0
-          ? '🟡 Rentable con confirmación'
-          : '🔴 Falla frecuente — Exigir más confluencia';
-        return `
-          <tr>
-            <td><b>${tr.label}</b></td>
-            <td class="mono-cell">${tr.trades} (${tr.wins}G / ${tr.losses}P)</td>
-            <td class="mono-cell" style="color:${col};font-weight:700;">${tr.trades > 0 ? tr.winRate + '%' : '--'}</td>
-            <td class="mono-cell" style="color:${tr.avgR > 0 ? '#00e676' : tr.trades > 0 ? '#ff7b72' : 'var(--text-muted)'};">${tr.trades > 0 ? (tr.avgR >= 0 ? '+' : '') + tr.avgR + 'R' : '--'}</td>
-            <td style="font-size:11px;color:var(--text-secondary);">${advice}</td>
-          </tr>
-        `;
-      }).join('');
+      const triggerRowsHtml = buildModalTriggersRowsHtml(ev);
 
       const sessionRowsHtml = ev.sessionBreakdown.map(sb => {
         const col = sb.trades < 2 ? 'var(--text-muted)' : sb.winRate >= 55 ? '#00e676' : sb.winRate >= 45 ? '#ffd700' : '#ff7b72';
@@ -4211,19 +4406,20 @@
         <!-- STEP 2: PLAYBOOK BY TRIGGER & SESSION -->
         <div class="lab-two-col-grid">
           <div class="lab-section-panel">
-            <h4 class="lab-panel-heading">2A. ¿Qué Gatillo SMC está pagando de verdad en ${report.timeframe}?</h4>
+            <h4 class="lab-panel-heading">2A. ¿Qué Gatillo del Gráfico está funcionando más en ${report.timeframe}? (En vivo)</h4>
             <div style="overflow-x:auto;">
               <table class="bt-comp-table">
                 <thead>
                   <tr>
-                    <th>Gatillo / Zona</th>
+                    <th>Etiqueta Gráfico</th>
+                    <th>Distancia en Vivo</th>
                     <th>Casos</th>
                     <th>Acierto</th>
                     <th>Promedio</th>
                     <th>Lectura para tu Análisis</th>
                   </tr>
                 </thead>
-                <tbody>${triggerRowsHtml}</tbody>
+                <tbody id="labModalTriggersTbody">${triggerRowsHtml}</tbody>
               </table>
             </div>
           </div>

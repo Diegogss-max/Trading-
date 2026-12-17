@@ -4,24 +4,45 @@ const SignalTracker = (function () {
 
   let activeSignals = [];
   let historySignals = [];
+  let dismissedFingerprints = [];
+
+  function makeFingerprint(signal) {
+    const strat = (signal.strategy || 'SMC').toUpperCase();
+    const type = signal.type || 'long';
+    const tf = signal.timeframe || '15m';
+    const roundedEntry = Math.round(Number(signal.entry || 0) / 15) * 15;
+    return `${strat}:${type}:${tf}:${roundedEntry}`;
+  }
 
   function load() {
     try {
       const data = JSON.parse(localStorage.getItem('smc_signals') || '{}');
       activeSignals = data.active || [];
       historySignals = data.history || [];
+      const now = Date.now();
+      dismissedFingerprints = (data.dismissed || []).filter(d => now - d.ts < 4 * 3600 * 1000);
     } catch (e) { /* ignore */ }
   }
 
   function save() {
+    const now = Date.now();
+    dismissedFingerprints = dismissedFingerprints.filter(d => now - d.ts < 4 * 3600 * 1000).slice(0, 80);
     localStorage.setItem('smc_signals', JSON.stringify({
       active: activeSignals,
-      history: historySignals.slice(0, 100)
+      history: historySignals.slice(0, 100),
+      dismissed: dismissedFingerprints
     }));
   }
 
   function addSignal(signal) {
     const sigStrategy = signal.strategy || 'SMC';
+    if (!signal.isDemo) {
+      const fpKey = makeFingerprint(signal);
+      const isDismissed = dismissedFingerprints.some(
+        d => d.fp === fpKey && Date.now() - d.ts < 90 * 60 * 1000
+      );
+      if (isDismissed) return null;
+    }
     const isDup = activeSignals.some(
       s =>
         (s.strategy || 'SMC') === sigStrategy &&
@@ -60,9 +81,13 @@ const SignalTracker = (function () {
     return tracked;
   }
 
-  function removeSignal(id) {
+  function removeSignal(id, opts = {}) {
     const idx = activeSignals.findIndex(s => s.id === id);
     if (idx !== -1) {
+      const removed = activeSignals[idx];
+      if (opts.rememberDismiss && !removed.isDemo) {
+        dismissedFingerprints.unshift({ fp: makeFingerprint(removed), ts: Date.now() });
+      }
       activeSignals.splice(idx, 1);
       save();
       return true;
