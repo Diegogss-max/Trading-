@@ -743,12 +743,237 @@ const SMC = (function () {
       label: rel >= 3 ? 'Extremo' : rel >= 2 ? 'Muy Alto' : rel >= 1.5 ? 'Alto' : rel >= 0.8 ? 'Normal' : 'Bajo',
       volumeTrend: getVolTrend(closedCandles.slice(-20)),
       predominantBias: bias,
+      barDynamics: evaluateVolumeBarDynamics(closedCandles, null),
       pressure: {
         buyPercent: buyPct.toFixed(1),
         sellPercent: sellPct.toFixed(1),
         dominance,
         bias
       }
+    };
+  }
+
+  /**
+   * Institutional Volume-Bar Microstructure Analyzer (4 Wyckoff / SMC Rules):
+   * 1. Absorción (Esfuerzo vs Resultado): High volume bar (>=1.45x) with small body or long rejection wick.
+   * 2. Secado en Pullback vs Cuchillo en Contra: Decreasing volume on counter-trend pullback (+1 P3)
+   *    vs explosive unabsorbed counter-volume smash (>=2.1x full body against trade -> blocks premature entry).
+   * 3. Gasolina en Ruptura: Breakout bar backed by >=1.35x volume vs <0.65x low-volume fakeout risk.
+   * 4. Volumen Climático (Stopping Volume): >=2.7x 35-bar climax spike (+1 on Liquidity Sweep reversal, -1 if chasing late run).
+   */
+  function evaluateVolumeBarDynamics(candles, direction = null, context = {}) {
+    const empty = {
+      scoreDelta: 0,
+      p3Bonus: 0,
+      p3Labels: [],
+      warnings: [],
+      blockEntry: false,
+      blockReason: null,
+      liveStatus: 'normal',
+      liveTone: 'neutral',
+      liveSummary: '📊 Barras en flujo normal (sin anomalía ni clímax)'
+    };
+    const closed = getClosedCandles(candles);
+    if (!closed || closed.length < 22) return empty;
+
+    const endIdx = typeof context.atIndex === 'number'
+      ? Math.min(context.atIndex, closed.length - 1)
+      : closed.length - 1;
+    if (endIdx < 15) return empty;
+
+    const baseStart = Math.max(0, endIdx - 20);
+    let volSum = 0;
+    let rngSum = 0;
+    let baseCount = 0;
+    for (let i = baseStart; i < endIdx; i++) {
+      volSum += Number(closed[i].volume) || 0;
+      rngSum += Math.max(closed[i].high - closed[i].low, 0);
+      baseCount++;
+    }
+    const avgVol20 = baseCount > 0 ? volSum / baseCount : 0;
+    const avgRng20 = baseCount > 0 ? rngSum / baseCount : 0;
+    if (avgVol20 <= 0 || avgRng20 <= 0) return empty;
+
+    const last = closed[endIdx];
+    const prev = closed[endIdx - 1];
+    const lastRng = Math.max(last.high - last.low, 1e-8);
+    const lastBody = Math.abs(last.close - last.open);
+    const lastBodyRatio = lastBody / lastRng;
+    const lastUpperWick = (last.high - Math.max(last.open, last.close)) / lastRng;
+    const lastLowerWick = (Math.min(last.open, last.close) - last.low) / lastRng;
+    const lastRelVol = (Number(last.volume) || 0) / avgVol20;
+
+    const prevRng = Math.max(prev.high - prev.low, 1e-8);
+    const prevUpperWick = (prev.high - Math.max(prev.open, prev.close)) / prevRng;
+    const prevLowerWick = (Math.min(prev.open, prev.close) - prev.low) / prevRng;
+    const prevRelVol = (Number(prev.volume) || 0) / avgVol20;
+
+    // 1. Absorption Detection (last or previous closed bar)
+    const bullAbsorbLast = lastRelVol >= 1.45 && (lastLowerWick >= 0.45 || (lastBodyRatio <= 0.30 && last.close >= last.low + lastRng * 0.55));
+    const bullAbsorbPrev = prevRelVol >= 1.55 && prevLowerWick >= 0.48 && last.close >= prev.close;
+    const hasBullAbsorption = bullAbsorbLast || bullAbsorbPrev;
+    const bullAbsVol = bullAbsorbLast ? lastRelVol : prevRelVol;
+
+    const bearAbsorbLast = lastRelVol >= 1.45 && (lastUpperWick >= 0.45 || (lastBodyRatio <= 0.30 && last.close <= last.high - lastRng * 0.55));
+    const bearAbsorbPrev = prevRelVol >= 1.55 && prevUpperWick >= 0.48 && last.close <= prev.close;
+    const hasBearAbsorption = bearAbsorbLast || bearAbsorbPrev;
+    const bearAbsVol = bearAbsorbLast ? lastRelVol : prevRelVol;
+
+    // 2. Climax Volume Detection (highest or >=2.7x across last 35 bars)
+    const climaxStart = Math.max(0, endIdx - 35);
+    let maxPriorVol = 0;
+    for (let i = climaxStart; i < endIdx; i++) {
+      if ((closed[i].volume || 0) > maxPriorVol) maxPriorVol = closed[i].volume || 0;
+    }
+    const isClimaxBar = lastRelVol >= 2.7 && (last.volume >= maxPriorVol * 0.95);
+
+    // 3. Impulse vs Pullback Dry-Up over recent 16 bars
+    const recent16 = closed.slice(Math.max(0, endIdx - 15), endIdx + 1);
+    let bullVolSum = 0, bullCnt = 0, bearVolSum = 0, bearCnt = 0;
+    for (const c of recent16) {
+      if (c.close >= c.open) { bullVolSum += c.volume || 0; bullCnt++; }
+      else { bearVolSum += c.volume || 0; bearCnt++; }
+    }
+    const avgBullVol = bullCnt > 0 ? bullVolSum / bullCnt : avgVol20;
+    const avgBearVol = bearCnt > 0 ? bearVolSum / bearCnt : avgVol20;
+
+    // Live UI neutral readout (when direction === null)
+    let liveStatus = 'normal';
+    let liveTone = 'neutral';
+    let liveSummary = `📊 Barras en flujo normal (${lastRelVol.toFixed(2)}x prom. 20v)`;
+    if (hasBullAbsorption && !hasBearAbsorption) {
+      liveStatus = 'bull_absorption';
+      liveTone = 'bull';
+      liveSummary = `🧲 Absorción Compradora en mecha (${bullAbsVol.toFixed(2)}x vol frenando caída)`;
+    } else if (hasBearAbsorption && !hasBullAbsorption) {
+      liveStatus = 'bear_absorption';
+      liveTone = 'bear';
+      liveSummary = `🧲 Absorción Vendedora en mecha (${bearAbsVol.toFixed(2)}x vol frenando subida)`;
+    } else if (isClimaxBar) {
+      liveStatus = 'climax';
+      liveTone = 'warn';
+      liveSummary = `⚠️ Barra Climática detectada (${lastRelVol.toFixed(2)}x · Posible agotamiento o barrido)`;
+    } else if (lastRelVol >= 1.45 && lastBodyRatio >= 0.55) {
+      const isBullImp = last.close >= last.open;
+      liveStatus = isBullImp ? 'bull_displacement' : 'bear_displacement';
+      liveTone = isBullImp ? 'bull' : 'bear';
+      liveSummary = `⚡ Desplazamiento ${isBullImp ? 'Alcista' : 'Bajista'} con gasolina (${lastRelVol.toFixed(2)}x vol)`;
+    } else if (lastRelVol <= 0.72) {
+      const pullbackIsRed = last.close < last.open && avgBullVol > avgBearVol * 1.25;
+      const pullbackIsGreen = last.close > last.open && avgBearVol > avgBullVol * 1.25;
+      if (pullbackIsRed || pullbackIsGreen) {
+        liveStatus = 'dryup_pullback';
+        liveTone = pullbackIsRed ? 'bull' : 'bear';
+        liveSummary = `🟢 Secado de Volumen (${lastRelVol.toFixed(2)}x) en retroceso · Pullback sano`;
+      } else {
+        liveStatus = 'low_vol';
+        liveTone = 'neutral';
+        liveSummary = `📉 Compresión / Bajo volumen en barra (${lastRelVol.toFixed(2)}x · Cuidado con fakeouts)`;
+      }
+    }
+
+    if (!direction) {
+      return { ...empty, liveStatus, liveTone, liveSummary };
+    }
+
+    const isLong = direction === 'long';
+    let scoreDelta = 0;
+    let p3Bonus = 0;
+    const p3Labels = [];
+    const warnings = [];
+    let blockEntry = false;
+    let blockReason = null;
+
+    // A. Knife-catch protection: explosive full-body counter-volume bar with NO rejection wick
+    const isCounterBar = isLong ? last.close < last.open : last.close > last.open;
+    const favWick = isLong ? lastLowerWick : lastUpperWick;
+    if (
+      !context.isBreakout &&
+      isCounterBar &&
+      lastRelVol >= 2.1 &&
+      lastBodyRatio >= 0.62 &&
+      lastRng >= avgRng20 * 1.25 &&
+      favWick < 0.25
+    ) {
+      blockEntry = true;
+      blockReason = `Freno de Volumen: Vela institucional agresiva en contra (${lastRelVol.toFixed(2)}x vol sin absorción) — esperando vela de rechazo.`;
+    }
+
+    // B. Absorption in favor vs against
+    if (isLong && hasBullAbsorption) {
+      scoreDelta += 1;
+      p3Bonus += 1;
+      p3Labels.push(`📊 Absorción Institucional Compradora (${bullAbsVol.toFixed(2)}x vol + rechazo)`);
+    } else if (!isLong && hasBearAbsorption) {
+      scoreDelta += 1;
+      p3Bonus += 1;
+      p3Labels.push(`📊 Absorción Institucional Vendedora (${bearAbsVol.toFixed(2)}x vol + rechazo)`);
+    } else if (isLong && bearAbsorbLast && lastRelVol >= 1.8) {
+      scoreDelta -= 1;
+      warnings.push(`⚠️ Absorción vendedora en techo (${lastRelVol.toFixed(2)}x vol en mecha superior)`);
+    } else if (!isLong && bullAbsorbLast && lastRelVol >= 1.8) {
+      scoreDelta -= 1;
+      warnings.push(`⚠️ Absorción compradora en piso (${lastRelVol.toFixed(2)}x vol en mecha inferior)`);
+    }
+
+    // C. Pullback Volume Dry-Up (healthy low-volume retest into OB / FVG / ORB)
+    const recent4 = closed.slice(Math.max(0, endIdx - 3), endIdx + 1);
+    const counterBars4 = recent4.filter(c => isLong ? c.close < c.open : c.close > c.open);
+    const impulseRefVol = isLong ? avgBullVol : avgBearVol;
+    if (counterBars4.length >= 1 && impulseRefVol > 0) {
+      const counterVolAvg = counterBars4.reduce((s, c) => s + (c.volume || 0), 0) / counterBars4.length;
+      const dryRatio = counterVolAvg / impulseRefVol;
+      if (dryRatio <= 0.76 && counterVolAvg <= avgVol20 * 0.92 && !blockEntry) {
+        scoreDelta += 1;
+        p3Bonus += 1;
+        p3Labels.push(`📊 Secado de Volumen en Pullback (${Math.round(dryRatio * 100)}% del impulso · Retest sano)`);
+      }
+    }
+
+    // D. Breakout Volume Validation (when trigger is BOS / CHoCH / ORB breakout)
+    if (typeof context.breakoutIndex === 'number' && closed[context.breakoutIndex]) {
+      const bIdx = context.breakoutIndex;
+      const bStart = Math.max(0, bIdx - 20);
+      let bSum = 0, bCnt = 0;
+      for (let k = bStart; k < bIdx; k++) { bSum += closed[k].volume || 0; bCnt++; }
+      const bBase = bCnt > 0 ? bSum / bCnt : avgVol20;
+      const bRel = bBase > 0 ? (closed[bIdx].volume || 0) / bBase : 1;
+      if (bRel >= 1.35) {
+        scoreDelta += 1;
+        p3Bonus += 1;
+        p3Labels.push(`📊 Ruptura respaldada por Volumen Institucional (${bRel.toFixed(2)}x)`);
+      } else if (bRel > 0 && bRel < 0.65) {
+        scoreDelta -= 1;
+        warnings.push(`⚠️ Ruptura con bajo volumen (${bRel.toFixed(2)}x · Riesgo Fakeout)`);
+      }
+    }
+
+    // E. Climax / Stopping Volume
+    if (isClimaxBar) {
+      if (context.isSweep) {
+        scoreDelta += 1;
+        p3Bonus += 1;
+        p3Labels.push(`📊 Volumen Climático de Parada en Sweep (${lastRelVol.toFixed(2)}x)`);
+      } else {
+        const last3SameDir = closed.slice(Math.max(0, endIdx - 2), endIdx + 1)
+          .every(c => isLong ? c.close > c.open : c.close < c.open);
+        if (last3SameDir) {
+          scoreDelta -= 1;
+          warnings.push(`⚠️ Alerta Volumen Climático (${lastRelVol.toFixed(2)}x tras racha · Posible agotamiento)`);
+        }
+      }
+    }
+
+    return {
+      scoreDelta,
+      p3Bonus: Math.min(2, p3Bonus),
+      p3Labels,
+      warnings,
+      blockEntry,
+      blockReason,
+      liveStatus,
+      liveTone,
+      liveSummary
     };
   }
 
@@ -1116,9 +1341,11 @@ const SMC = (function () {
     // ---- LONG SIGNALS ----
     if (gate.allowLong) {
       const secPatterns = getSecondaryPatternConfluence(patterns, 'long');
+      const longKnifeCheck = evaluateVolumeBarDynamics(closedCandles, 'long');
 
       // 1. Bullish Order Block
       for (const ob of (obs || []).filter(o => o.type === 'ob_bullish')) {
+        if (longKnifeCheck.blockEntry) break;
         const isInside = currentPrice >= ob.bottom && currentPrice <= ob.top;
         const isNear = Math.abs(currentPrice - ob.top) <= proximityThreshold || Math.abs(ob.bottom - currentPrice) <= proximityThreshold;
         if (isInside || isNear) {
@@ -1144,6 +1371,7 @@ const SMC = (function () {
 
       // 2. Bullish FVG
       for (const fvg of (fvgs || []).filter(f => f.type === 'fvg_bullish')) {
+        if (longKnifeCheck.blockEntry) break;
         const isInside = currentPrice >= fvg.bottom && currentPrice <= fvg.top;
         const isNear = Math.abs(currentPrice - fvg.top) <= proximityThreshold || Math.abs(fvg.bottom - currentPrice) <= proximityThreshold;
         if (isInside || isNear) {
@@ -1243,9 +1471,11 @@ const SMC = (function () {
     // ---- SHORT SIGNALS ----
     if (gate.allowShort) {
       const secPatterns = getSecondaryPatternConfluence(patterns, 'short');
+      const shortKnifeCheck = evaluateVolumeBarDynamics(closedCandles, 'short');
 
       // 1. Bearish Order Block
       for (const ob of (obs || []).filter(o => o.type === 'ob_bearish')) {
+        if (shortKnifeCheck.blockEntry) break;
         const isInside = currentPrice >= ob.bottom && currentPrice <= ob.top;
         const isNear = Math.abs(currentPrice - ob.top) <= proximityThreshold || Math.abs(ob.bottom - currentPrice) <= proximityThreshold;
         if (isInside || isNear) {
@@ -1271,6 +1501,7 @@ const SMC = (function () {
 
       // 2. Bearish FVG
       for (const fvg of (fvgs || []).filter(f => f.type === 'fvg_bearish')) {
+        if (shortKnifeCheck.blockEntry) break;
         const isInside = currentPrice >= fvg.bottom && currentPrice <= fvg.top;
         const isNear = Math.abs(currentPrice - fvg.top) <= proximityThreshold || Math.abs(fvg.bottom - currentPrice) <= proximityThreshold;
         if (isInside || isNear) {
@@ -1556,10 +1787,25 @@ const SMC = (function () {
       details.push(`⚡ ${session.killzoneLabel}`);
     }
 
-    // Relative volume spike
+    // Relative volume spike & Institutional Volume-Bar Micro-Dynamics (Absorption, Pullback Dry-Up, Breakout Fuel, Climax)
     if (volData && volData.isHighVolume) {
       score += 1;
       details.push(`Vol. Relativo ${volData.relativeVolume}x`);
+    }
+
+    const volDyn = evaluateVolumeBarDynamics(closedCandles, direction, {
+      isSweep: !!sweep,
+      isBreakout: !!bosBreak,
+      breakoutIndex: bosBreak ? bosBreak.index : undefined
+    });
+    if (volDyn.scoreDelta !== 0) {
+      score = Math.max(1, score + volDyn.scoreDelta);
+    }
+    if (volDyn.p3Labels.length > 0) {
+      details.push(...volDyn.p3Labels);
+    }
+    if (volDyn.warnings.length > 0) {
+      details.push(...volDyn.warnings);
     }
 
     // Nearby liquidity sweep (when primary trigger was OB/FVG)
@@ -1574,11 +1820,11 @@ const SMC = (function () {
       details.push(...secPatterns.labels);
     }
 
-    let level = 'low';
+      let level = 'low';
     if (score >= 5) level = 'high';
     else if (score >= 3) level = 'medium';
 
-    return { score, level, details };
+    return { score, level, details, volDynamics: volDyn };
   }
 
   function findRecentLiquiditySweep(direction, liquidity, closedCandles) {
@@ -2120,8 +2366,14 @@ const SMC = (function () {
       const baseRank = signal.confidence === 'high' ? 3 : signal.confidence === 'medium' ? 2 : 1;
       const totalScore = baseRank + ictScore;
       const sec = getSecondaryPatternConfluence(patterns, signal.type);
-      const p3Score = Math.min(4, sec.bonusScore);
-      const p2Score = Math.min(4, Math.max(2, totalScore - p3Score));
+      const volDynIct = evaluateVolumeBarDynamics(candles, signal.type);
+      if (volDynIct.blockEntry) continue;
+      const p3ItemsList = [...sec.labels];
+      for (const vl of volDynIct.p3Labels) {
+        if (!p3ItemsList.includes(vl)) p3ItemsList.push(vl);
+      }
+      const p3Score = Math.min(4, sec.bonusScore + volDynIct.p3Bonus);
+      const p2Score = Math.min(4, Math.max(2, totalScore - sec.bonusScore));
       const isLong = signal.type === 'long';
       const buyPctStr = volData && volData.pressure ? ` (${volData.pressure.buyPercent}%)` : '';
       const sellPctStr = volData && volData.pressure ? ` (${volData.pressure.sellPercent}%)` : '';
@@ -2142,7 +2394,7 @@ const SMC = (function () {
         items: p1Items
       };
 
-      const secSet = new Set(sec.labels || []);
+      const secSet = new Set(p3ItemsList);
       const p2Items = [];
       // Primary POI trigger from signal.reason prefix (e.g. "OB alcista (84200-84450)")
       const triggerPrefix = (signal.reason || '').split('.')[0].replace(/^(Long|Short):\s*/i, '').trim();
@@ -2172,7 +2424,7 @@ const SMC = (function () {
             label: triggerPrefix || `Estructura SMC/ICT (${ictKZ.killzone || 'Killzone'})`,
             items: p2Items
           },
-          p3: { score: p3Score, items: [...sec.labels] }
+          p3: { score: p3Score, items: p3ItemsList }
         },
         confluences: ictDetails,
         confidence: finalConf,
@@ -2193,48 +2445,52 @@ const SMC = (function () {
         const tp = findTarget(currentPrice, 'long', fvgs, liquidity, pd, htfAnalysis);
         const rr = calcRR(currentPrice, sl, tp);
         if (sl < currentPrice && tp > currentPrice && rr >= 1.0) {
-          const sec = getSecondaryPatternConfluence(patterns, 'long');
-          const details = ['Tendencia Alcista', 'Vol. Comprador', 'IFVG Bull Retest', `⏰ ${ictKZ.killzone}`, ...sec.labels];
-          const p3Score = Math.min(4, sec.bonusScore);
-          const buyPctStr = volData && volData.pressure ? ` (${volData.pressure.buyPercent}%)` : '';
-          const p1Items = [
-            'Tendencia Macro 1.000v: Alcista (A FAVOR P1)',
-            `Flujo de Volumen: Comprador${buyPctStr}`
-          ];
-          const p2Items = [
-            `IFVG Bull Retest confirmado ($${ifvg.bottom.toFixed(0)} - $${ifvg.top.toFixed(0)})`,
-            `⏰ ${ictKZ.killzone}`
-          ];
-          const p1 = {
-            status: 'aligned',
-            weight: 100,
-            badge: 'A FAVOR P1',
-            shortBadge: '✓ A FAVOR',
-            summary: 'A FAVOR de Tendencia 1.000v (Alcista) + Volumen Comprador',
-            items: p1Items
-          };
-          ictSignals.push({
-            strategy: 'SMC',
-            type: 'long',
-            entry: currentPrice,
-            sl,
-            tp,
-            rr: rr.toFixed(2),
-            confidence: sec.bonusScore > 0 ? 'high' : 'medium',
-            time: candles[candles.length - 1].time,
-            ictScore: 4 + sec.bonusScore,
-            rankScore: p1.weight + 40 + p3Score,
-            priorityBreakdown: {
-              p1,
-              p2: { strategy: 'SMC', score: 4, label: 'IFVG Bull Retest confirmado', items: p2Items },
-              p3: { score: p3Score, items: [...sec.labels] }
-            },
-            hasIFVG: true,
-            midnightOpen,
-            dailyBias,
-            confluences: details,
-            reason: `Long: IFVG Bull en retest (${ifvg.bottom.toFixed(0)}-${ifvg.top.toFixed(0)}). FVG bajista invertido con cierre de cuerpo. ${details.join(' • ')}.`
-          });
+          const volDynIfvg = evaluateVolumeBarDynamics(candles, 'long');
+          if (!volDynIfvg.blockEntry) {
+            const sec = getSecondaryPatternConfluence(patterns, 'long');
+            const p3ItemsList = [...sec.labels, ...volDynIfvg.p3Labels];
+            const details = ['Tendencia Alcista', 'Vol. Comprador', 'IFVG Bull Retest', `⏰ ${ictKZ.killzone}`, ...p3ItemsList];
+            const p3Score = Math.min(4, sec.bonusScore + volDynIfvg.p3Bonus);
+            const buyPctStr = volData && volData.pressure ? ` (${volData.pressure.buyPercent}%)` : '';
+            const p1Items = [
+              'Tendencia Macro 1.000v: Alcista (A FAVOR P1)',
+              `Flujo de Volumen: Comprador${buyPctStr}`
+            ];
+            const p2Items = [
+              `IFVG Bull Retest confirmado ($${ifvg.bottom.toFixed(0)} - $${ifvg.top.toFixed(0)})`,
+              `⏰ ${ictKZ.killzone}`
+            ];
+            const p1 = {
+              status: 'aligned',
+              weight: 100,
+              badge: 'A FAVOR P1',
+              shortBadge: '✓ A FAVOR',
+              summary: 'A FAVOR de Tendencia 1.000v (Alcista) + Volumen Comprador',
+              items: p1Items
+            };
+            ictSignals.push({
+              strategy: 'SMC',
+              type: 'long',
+              entry: currentPrice,
+              sl,
+              tp,
+              rr: rr.toFixed(2),
+              confidence: p3Score > 0 ? 'high' : 'medium',
+              time: candles[candles.length - 1].time,
+              ictScore: 4 + p3Score,
+              rankScore: p1.weight + 40 + p3Score,
+              priorityBreakdown: {
+                p1,
+                p2: { strategy: 'SMC', score: 4, label: 'IFVG Bull Retest confirmado', items: p2Items },
+                p3: { score: p3Score, items: p3ItemsList }
+              },
+              hasIFVG: true,
+              midnightOpen,
+              dailyBias,
+              confluences: details,
+              reason: `Long: IFVG Bull en retest (${ifvg.bottom.toFixed(0)}-${ifvg.top.toFixed(0)}). FVG bajista invertido con cierre de cuerpo. ${details.join(' • ')}.`
+            });
+          }
         }
       }
 
@@ -2243,48 +2499,52 @@ const SMC = (function () {
         const tp = findTarget(currentPrice, 'short', fvgs, liquidity, pd, htfAnalysis);
         const rr = calcRR(currentPrice, sl, tp);
         if (sl > currentPrice && tp < currentPrice && rr >= 1.0) {
-          const sec = getSecondaryPatternConfluence(patterns, 'short');
-          const details = ['Tendencia Bajista', 'Vol. Vendedor', 'IFVG Bear Retest', `⏰ ${ictKZ.killzone}`, ...sec.labels];
-          const p3Score = Math.min(4, sec.bonusScore);
-          const sellPctStr = volData && volData.pressure ? ` (${volData.pressure.sellPercent}%)` : '';
-          const p1Items = [
-            'Tendencia Macro 1.000v: Bajista (A FAVOR P1)',
-            `Flujo de Volumen: Vendedor${sellPctStr}`
-          ];
-          const p2Items = [
-            `IFVG Bear Retest confirmado ($${ifvg.bottom.toFixed(0)} - $${ifvg.top.toFixed(0)})`,
-            `⏰ ${ictKZ.killzone}`
-          ];
-          const p1 = {
-            status: 'aligned',
-            weight: 100,
-            badge: 'A FAVOR P1',
-            shortBadge: '✓ A FAVOR',
-            summary: 'A FAVOR de Tendencia 1.000v (Bajista) + Volumen Vendedor',
-            items: p1Items
-          };
-          ictSignals.push({
-            strategy: 'SMC',
-            type: 'short',
-            entry: currentPrice,
-            sl,
-            tp,
-            rr: rr.toFixed(2),
-            confidence: sec.bonusScore > 0 ? 'high' : 'medium',
-            time: candles[candles.length - 1].time,
-            ictScore: 4 + sec.bonusScore,
-            rankScore: p1.weight + 40 + p3Score,
-            priorityBreakdown: {
-              p1,
-              p2: { strategy: 'SMC', score: 4, label: 'IFVG Bear Retest confirmado', items: p2Items },
-              p3: { score: p3Score, items: [...sec.labels] }
-            },
-            hasIFVG: true,
-            midnightOpen,
-            dailyBias,
-            confluences: details,
-            reason: `Short: IFVG Bear en retest (${ifvg.bottom.toFixed(0)}-${ifvg.top.toFixed(0)}). FVG alcista invertido con cierre de cuerpo. ${details.join(' • ')}.`
-          });
+          const volDynIfvg = evaluateVolumeBarDynamics(candles, 'short');
+          if (!volDynIfvg.blockEntry) {
+            const sec = getSecondaryPatternConfluence(patterns, 'short');
+            const p3ItemsList = [...sec.labels, ...volDynIfvg.p3Labels];
+            const details = ['Tendencia Bajista', 'Vol. Vendedor', 'IFVG Bear Retest', `⏰ ${ictKZ.killzone}`, ...p3ItemsList];
+            const p3Score = Math.min(4, sec.bonusScore + volDynIfvg.p3Bonus);
+            const sellPctStr = volData && volData.pressure ? ` (${volData.pressure.sellPercent}%)` : '';
+            const p1Items = [
+              'Tendencia Macro 1.000v: Bajista (A FAVOR P1)',
+              `Flujo de Volumen: Vendedor${sellPctStr}`
+            ];
+            const p2Items = [
+              `IFVG Bear Retest confirmado ($${ifvg.bottom.toFixed(0)} - $${ifvg.top.toFixed(0)})`,
+              `⏰ ${ictKZ.killzone}`
+            ];
+            const p1 = {
+              status: 'aligned',
+              weight: 100,
+              badge: 'A FAVOR P1',
+              shortBadge: '✓ A FAVOR',
+              summary: 'A FAVOR de Tendencia 1.000v (Bajista) + Volumen Vendedor',
+              items: p1Items
+            };
+            ictSignals.push({
+              strategy: 'SMC',
+              type: 'short',
+              entry: currentPrice,
+              sl,
+              tp,
+              rr: rr.toFixed(2),
+              confidence: p3Score > 0 ? 'high' : 'medium',
+              time: candles[candles.length - 1].time,
+              ictScore: 4 + p3Score,
+              rankScore: p1.weight + 40 + p3Score,
+              priorityBreakdown: {
+                p1,
+                p2: { strategy: 'SMC', score: 4, label: 'IFVG Bear Retest confirmado', items: p2Items },
+                p3: { score: p3Score, items: p3ItemsList }
+              },
+              hasIFVG: true,
+              midnightOpen,
+              dailyBias,
+              confluences: details,
+              reason: `Short: IFVG Bear en retest (${ifvg.bottom.toFixed(0)}-${ifvg.top.toFixed(0)}). FVG alcista invertido con cierre de cuerpo. ${details.join(' • ')}.`
+            });
+          }
         }
       }
     }
@@ -2337,6 +2597,7 @@ const SMC = (function () {
     getICTKillzone,
     getMidnightOpenPrice,
     analyzeVolume,
+    evaluateVolumeBarDynamics,
     getCurrentSession,
     refineEntry
   };

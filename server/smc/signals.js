@@ -13,7 +13,7 @@
  *    - Chartist figures (Double Top/Bottom, Head & Shoulders / Inverse H&S, Contracting Wedges)
  */
 
-const { analyzeVolume } = require('./volume');
+const { analyzeVolume, evaluateVolumeBarDynamics } = require('./volume');
 const { detectPatterns, getSecondaryPatternConfluence } = require('./patterns');
 
 function getClosedCandles(candles) {
@@ -117,9 +117,11 @@ function generateSignals(candles, context) {
   // ==========================================
   if (gate.allowLong) {
     const secPatterns = getSecondaryPatternConfluence(patterns, 'long');
+    const longKnifeCheck = evaluateVolumeBarDynamics(closedCandles, 'long');
 
     // 1. Bullish Order Block
     for (const ob of obs.filter(o => o.type === 'ob_bullish')) {
+      if (longKnifeCheck.blockEntry) break;
       const isInside = currentPrice >= ob.bottom && currentPrice <= ob.top;
       const isAboveNear = currentPrice - ob.top > 0 && currentPrice - ob.top <= proximityThreshold;
       const isBelowNear = ob.bottom - currentPrice > 0 && ob.bottom - currentPrice <= proximityThreshold;
@@ -150,6 +152,7 @@ function generateSignals(candles, context) {
 
     // 2. Bullish FVG
     for (const fvg of fvgs.filter(f => f.type === 'fvg_bullish')) {
+      if (longKnifeCheck.blockEntry) break;
       const isInside = currentPrice >= fvg.bottom && currentPrice <= fvg.top;
       const isAboveNear = currentPrice - fvg.top >= 0 && currentPrice - fvg.top <= proximityThreshold;
       const isBelowNear = fvg.bottom - currentPrice >= 0 && fvg.bottom - currentPrice <= proximityThreshold;
@@ -238,9 +241,11 @@ function generateSignals(candles, context) {
   // ==========================================
   if (gate.allowShort) {
     const secPatterns = getSecondaryPatternConfluence(patterns, 'short');
+    const shortKnifeCheck = evaluateVolumeBarDynamics(closedCandles, 'short');
 
     // 1. Bearish Order Block
     for (const ob of obs.filter(o => o.type === 'ob_bearish')) {
+      if (shortKnifeCheck.blockEntry) break;
       const isInside = currentPrice >= ob.bottom && currentPrice <= ob.top;
       const isAboveNear = currentPrice - ob.top > 0 && currentPrice - ob.top <= proximityThreshold;
       const isBelowNear = ob.bottom - currentPrice > 0 && ob.bottom - currentPrice <= proximityThreshold;
@@ -271,6 +276,7 @@ function generateSignals(candles, context) {
 
     // 2. Bearish FVG
     for (const fvg of fvgs.filter(f => f.type === 'fvg_bearish')) {
+      if (shortKnifeCheck.blockEntry) break;
       const isInside = currentPrice >= fvg.bottom && currentPrice <= fvg.top;
       const isAboveNear = currentPrice - fvg.top >= 0 && currentPrice - fvg.top <= proximityThreshold;
       const isBelowNear = fvg.bottom - currentPrice >= 0 && fvg.bottom - currentPrice <= proximityThreshold;
@@ -400,10 +406,25 @@ function evaluateConfluence(direction, opts) {
     details.push('⚡ En Killzone');
   }
 
-  // Relative volume expansion
+  // Relative volume expansion & Institutional Volume-Bar Micro-Dynamics
   if (volume && volume.isHighVolume) {
     score += 1;
     details.push('Expansión Vol. Relativo');
+  }
+
+  const volDyn = evaluateVolumeBarDynamics(candles, direction, {
+    isSweep: !!sweep,
+    isBreakout: !!bosBreak,
+    breakoutIndex: bosBreak ? bosBreak.index : undefined
+  });
+  if (volDyn.scoreDelta !== 0) {
+    score = Math.max(1, score + volDyn.scoreDelta);
+  }
+  if (volDyn.p3Labels.length > 0) {
+    details.push(...volDyn.p3Labels);
+  }
+  if (volDyn.warnings.length > 0) {
+    details.push(...volDyn.warnings);
   }
 
   // Nearby liquidity sweep confirmation (when primary trigger was OB/FVG)
@@ -422,7 +443,7 @@ function evaluateConfluence(direction, opts) {
   if (score >= 5) level = 'high';
   else if (score >= 3) level = 'medium';
 
-  return { score, level, details };
+  return { score, level, details, volDynamics: volDyn };
 }
 
 function findRecentSwingLow(candles, lookback) {
@@ -531,8 +552,10 @@ function formatPrice(price) {
 }
 
 function attachSMCPriority(signal, p2Label, conf, secPatterns) {
-  const p3Items = secPatterns && secPatterns.labels ? [...secPatterns.labels] : [];
-  const p3Score = secPatterns ? secPatterns.bonusScore : 0;
+  const volLabels = (conf && conf.volDynamics && Array.isArray(conf.volDynamics.p3Labels)) ? conf.volDynamics.p3Labels : [];
+  const volBonus = (conf && conf.volDynamics && conf.volDynamics.p3Bonus) ? conf.volDynamics.p3Bonus : 0;
+  const p3Items = [...(secPatterns && secPatterns.labels ? secPatterns.labels : []), ...volLabels];
+  const p3Score = Math.min(4, (secPatterns ? secPatterns.bonusScore : 0) + volBonus);
   const p2Score = Math.max(1, conf.score - p3Score);
   const isLong = signal.type === 'long';
   const p1Items = [

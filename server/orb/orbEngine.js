@@ -21,7 +21,7 @@
  *     never overrides Priority 1 or Priority 2).
  */
 
-const { analyzeVolume } = require('../smc/volume');
+const { analyzeVolume, evaluateVolumeBarDynamics } = require('../smc/volume');
 const { detectPatterns, getSecondaryPatternConfluence } = require('../smc/patterns');
 const { resolvePrimaryTrend } = require('../smc/signals');
 
@@ -190,6 +190,15 @@ function analyzePostBreakoutCandleMetrics(candles, breakout, session, upToTime =
   if (brkIdx === -1) return null;
 
   const preBaselineAvg = Math.max(getAvgRange(closed, brkIdx, 20), 1e-6);
+  const volStart = Math.max(0, brkIdx - 20);
+  let preVolSum = 0;
+  let preVolCnt = 0;
+  for (let k = volStart; k < brkIdx; k++) {
+    preVolSum += Number(closed[k].volume) || 0;
+    preVolCnt++;
+  }
+  const preVolAvg = preVolCnt > 0 ? preVolSum / preVolCnt : 0;
+  const breakoutVolRatio = preVolAvg > 0 ? (Number(closed[brkIdx].volume) || 0) / preVolAvg : 1;
   const capTime = Math.min(upToTime, session.sessionEndTime || Infinity);
 
   let count = 0;
@@ -198,8 +207,10 @@ function analyzePostBreakoutCandleMetrics(candles, breakout, session, upToTime =
   let dirCount = 0;
   let dirRangeSum = 0;
   let dirBodySum = 0;
+  let dirVolSum = 0;
   let counterCount = 0;
   let counterRangeSum = 0;
+  let counterVolSum = 0;
 
   for (let i = brkIdx; i < closed.length; i++) {
     const c = closed[i];
@@ -209,6 +220,7 @@ function analyzePostBreakoutCandleMetrics(candles, breakout, session, upToTime =
 
     const rng = Math.max(c.high - c.low, 0);
     const body = Math.abs(c.close - c.open);
+    const vol = Number(c.volume) || 0;
     totalRange += rng;
     totalBody += body;
     count++;
@@ -218,9 +230,11 @@ function analyzePostBreakoutCandleMetrics(candles, breakout, session, upToTime =
       dirCount++;
       dirRangeSum += rng;
       dirBodySum += body;
+      dirVolSum += vol;
     } else {
       counterCount++;
       counterRangeSum += rng;
+      counterVolSum += vol;
     }
   }
 
@@ -267,6 +281,24 @@ function analyzePostBreakoutCandleMetrics(candles, breakout, session, upToTime =
 
   const ratioFixed = Number(expansionRatio.toFixed(2));
   const avgRangeFixed = Number(avgRange.toFixed(2));
+  const brkVolFixed = Number(breakoutVolRatio.toFixed(2));
+  const dirAvgVol = dirCount > 0 ? dirVolSum / dirCount : preVolAvg;
+  const counterAvgVol = counterCount > 0 ? counterVolSum / counterCount : 0;
+  const pullbackVolDryRatio = (counterCount > 0 && dirAvgVol > 0) ? counterAvgVol / dirAvgVol : null;
+  const hasPullbackVolDryUp = pullbackVolDryRatio !== null && pullbackVolDryRatio <= 0.78;
+
+  const volConfluences = [];
+  if (breakoutVolRatio >= 1.35) {
+    volConfluences.push(`📊 Ruptura ORB con Volumen Institucional (${brkVolFixed}x)`);
+    p3Bonus = Math.min(2, p3Bonus + 1);
+  } else if (breakoutVolRatio > 0 && breakoutVolRatio < 0.65) {
+    volConfluences.push(`⚠️ Ruptura ORB con bajo volumen (${brkVolFixed}x · Riesgo Fakeout)`);
+    if (p2Delta > 0) p2Delta = 0;
+  }
+  if (hasPullbackVolDryUp) {
+    volConfluences.push(`📊 Secado de Volumen en Pullback ${tfLabel} (${Math.round(pullbackVolDryRatio * 100)}% del impulso)`);
+    p3Bonus = Math.min(2, p3Bonus + 1);
+  }
 
   return {
     timeframe: tfLabel,
@@ -276,6 +308,9 @@ function analyzePostBreakoutCandleMetrics(candles, breakout, session, upToTime =
     preBaselineAvg: Number(preBaselineAvg.toFixed(2)),
     expansionRatio: ratioFixed,
     bodyEfficiency,
+    breakoutVolRatio: brkVolFixed,
+    hasPullbackVolDryUp,
+    volConfluences,
     dirCount,
     counterCount,
     dirAvgRange: Number(dirAvgRange.toFixed(2)),
@@ -285,7 +320,7 @@ function analyzePostBreakoutCandleMetrics(candles, breakout, session, upToTime =
     label,
     p2Delta,
     p3Bonus,
-    summaryText: `Velas post-ORB (${count}v ${tfLabel}): Prom. $${avgRangeFixed} (${ratioFixed}x ATR · Cuerpo ${bodyEfficiency}%) — ${label}`
+    summaryText: `Velas post-ORB (${count}v ${tfLabel}): Prom. $${avgRangeFixed} (${ratioFixed}x ATR · Vol. ruptura ${brkVolFixed}x · Cuerpo ${bodyEfficiency}%) — ${label}`
   };
 }
 
@@ -875,6 +910,8 @@ function detectEntries1m(session, candles1m, config, macroContext, smcContext) {
         microSwingHigh = Math.max(microSwingHigh, c.high);
 
         if (isRetestTrigger || isContinuationTrigger) {
+          const volDyn1m = evaluateVolumeBarDynamics(closed1m, 'long', { atIndex: i });
+          if (volDyn1m && volDyn1m.blockEntry) continue;
           const entryPrice = c.close;
           const structuralFloor = Math.min(pullbackExtreme, session.orbHigh - session.orbSize * 0.25);
           const cappedFloor = Math.max(session.orbLow - session.orbSize * 0.1, Math.min(structuralFloor, session.orbMid));
@@ -906,6 +943,8 @@ function detectEntries1m(session, candles1m, config, macroContext, smcContext) {
               resolved: false,
               impulseFulfilled: !!brk.fulfilled,
               maxFavorablePrice: c.high,
+              volBarLabels: volDyn1m ? volDyn1m.p3Labels : [],
+              volBarBonus: volDyn1m ? volDyn1m.p3Bonus : 0,
               p1
             };
             session.entries1m.push(triggeredEntryObj);
@@ -948,6 +987,8 @@ function detectEntries1m(session, candles1m, config, macroContext, smcContext) {
         microSwingLow = Math.min(microSwingLow, c.low);
 
         if (isRetestTrigger || isContinuationTrigger) {
+          const volDyn1m = evaluateVolumeBarDynamics(closed1m, 'short', { atIndex: i });
+          if (volDyn1m && volDyn1m.blockEntry) continue;
           const entryPrice = c.close;
           const structuralCeiling = Math.max(pullbackExtreme, session.orbLow + session.orbSize * 0.25);
           const cappedCeiling = Math.min(session.orbHigh + session.orbSize * 0.1, Math.max(structuralCeiling, session.orbMid));
@@ -979,6 +1020,8 @@ function detectEntries1m(session, candles1m, config, macroContext, smcContext) {
               resolved: false,
               impulseFulfilled: !!brk.fulfilled,
               maxFavorablePrice: c.low,
+              volBarLabels: volDyn1m ? volDyn1m.p3Labels : [],
+              volBarBonus: volDyn1m ? volDyn1m.p3Bonus : 0,
               p1
             };
             session.entries1m.push(triggeredEntryObj);
@@ -1050,8 +1093,21 @@ function buildORBSignals(sessions, candles1m, candles15m, config, macroContext, 
       if (postStats && postStats.regime === 'healthy_pullback') {
         p3Items.push(`ORB Micro: Impulso ${postStats.impulseDominance}x mayor que velas de retroceso`);
       }
+      if (postStats && Array.isArray(postStats.volConfluences)) {
+        for (const vc of postStats.volConfluences) {
+          if (!p3Items.includes(vc)) p3Items.push(vc);
+        }
+      }
+      if (Array.isArray(entry.volBarLabels)) {
+        for (const vl of entry.volBarLabels) {
+          if (!p3Items.includes(vl)) p3Items.push(vl);
+        }
+      }
       const reversalBonus = entry.isReversalAfterFakeout ? 1 : 0;
-      const p3Score = Math.min(4, secPatterns.bonusScore + smcSynergy.bonusScore + (postStats ? postStats.p3Bonus : 0) + reversalBonus);
+      const p3Score = Math.min(
+        4,
+        secPatterns.bonusScore + smcSynergy.bonusScore + (postStats ? postStats.p3Bonus : 0) + (entry.volBarBonus || 0) + reversalBonus
+      );
 
       // Composite Rank: P1 (100/50/0) + P2*10 (10-40) + P3 (0-4) -> P3 NEVER overrides P1 or P2
       const rankScore = p1.weight + p2Score * 10 + p3Score;

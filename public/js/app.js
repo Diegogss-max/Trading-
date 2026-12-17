@@ -1983,6 +1983,12 @@
       document.getElementById('pressureSell').style.width = `${volume.pressure.sellPercent}%`;
       document.getElementById('buyPercent').textContent = `${volume.pressure.buyPercent}%`;
       document.getElementById('sellPercent').textContent = `${volume.pressure.sellPercent}%`;
+      const barDiagEl = document.getElementById('volBarDiagnosis');
+      if (barDiagEl && volume.barDynamics) {
+        barDiagEl.textContent = volume.barDynamics.liveSummary;
+        const tone = volume.barDynamics.liveTone || 'neutral';
+        barDiagEl.className = `vol-bar-diagnosis-pill ${tone !== 'neutral' ? tone : ''}`.trim();
+      }
     }
 
     // Session - use ICT killzone
